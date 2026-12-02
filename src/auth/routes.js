@@ -18,7 +18,7 @@ import { allowanceFromPayload, saveUpstreamAccount } from '../upstream/account.j
 const FLOW_TTL_MS = 5 * 60_000;
 const MAX_FLOWS = 64;
 const CALLBACK_PORT = 8787;
-const CALLBACK_PATH = '/callback';
+const CALLBACK_PATH = '/auth-callback';
 const MAX_FLOWS_PER_ADDRESS = 8;
 const LOGIN_COOKIE = 'dg_login';
 const MAX_CALLBACK_LENGTH = 8192;
@@ -234,7 +234,11 @@ export function registerAuthRoutes(router, context) {
   };
 
   router.get('/login', start);
+  // DeepAI delivers the desktop sign-in code to /auth-callback; the dashboard's
+  // own convention is /callback. Serving both makes the browser flow finish
+  // automatically instead of dropping the user on a 404 with a URL to paste.
   router.get('/callback', callback);
+  router.get('/auth-callback', callback);
   router.post('/api/login/complete', complete);
 
   router.get('/api/session', async ({ req, res }) => {
@@ -291,6 +295,8 @@ export function advertisedCallbackPort(port) {
 }
 
 export function loopbackCallbackUrl(port) {
+  // DeepAI delivers its codes on /auth-callback; keep the advertised hint in
+  // sync with what the browser address bar will really contain.
   return `http://127.0.0.1:${advertisedCallbackPort(port)}${CALLBACK_PATH}`;
 }
 

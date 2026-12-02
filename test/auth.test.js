@@ -25,7 +25,7 @@ test('callback port falls back to 8787 when the listener port is unsuitable', ()
   assert.equal(advertisedCallbackPort(80), 8787);
   assert.equal(advertisedCallbackPort(0), 8787);
   assert.equal(advertisedCallbackPort(70000), 8787);
-  assert.equal(loopbackCallbackUrl(3000), 'http://127.0.0.1:3000/callback');
+  assert.equal(loopbackCallbackUrl(3000), 'http://127.0.0.1:3000/auth-callback');
 });
 
 test('domain allowlists match exactly one account domain', () => {

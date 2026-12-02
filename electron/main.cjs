@@ -11,6 +11,7 @@ const SERVER_STOP_TIMEOUT_MS = 5_000;
 let service;
 let serverPort;
 let mainWindow;
+let authWindow;
 let tray;
 let stopping = false;
 let isQuitting = false;
@@ -47,6 +48,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     tray?.destroy();
     tray = undefined;
+    try { authWindow?.destroy(); } catch {}
+    authWindow = undefined;
   });
 }
 
@@ -130,7 +133,7 @@ async function createMainWindow() {
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isHttpUrl(url)) {
-      shell.openExternal(url).catch((error) => console.error('Could not open external URL:', error));
+      openExternalReliably(url);
     }
     return { action: 'deny' };
   });
@@ -138,11 +141,70 @@ async function createMainWindow() {
   window.webContents.on('will-navigate', (event, url) => {
     if (!isAllowedNavigation(url)) {
       event.preventDefault();
-      if (isHttpUrl(url)) shell.openExternal(url);
+      if (isHttpUrl(url)) openExternalReliably(url);
     }
   });
 
   await window.loadURL(`${APP_ORIGIN}:${serverPort}/`);
+}
+
+/**
+ * Opens the default browser on the FIRST click. Some desktop portals answer
+ * the first xdg-open while still warming up, so retry once, and if the host
+ * still refuses, finish the flow inside an in-app window instead of doing
+ * nothing. Any in-app auth window closes itself when DeepAI hands control
+ * back to the local gateway.
+ */
+function openExternalReliably(url) {
+  shell.openExternal(url).catch(() => {
+    setTimeout(() => {
+      shell.openExternal(url).catch(() => {
+        openAuthFallbackWindow(url).catch((error) => {
+          console.error('Could not open the sign-in page anywhere:', error);
+        });
+      });
+    }, 700);
+  });
+}
+
+async function openAuthFallbackWindow(url) {
+  if (authWindow && !authWindow.isDestroyed()) {
+    await authWindow.loadURL(url);
+    authWindow.show();
+    return;
+  }
+  authWindow = new BrowserWindow({
+    width: 520,
+    height: 820,
+    title: 'DeepAI sign-in',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: APP_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  authWindow.on('closed', () => {
+    authWindow = undefined;
+  });
+  // The flow is done once it lands back on the local gateway; syncSignedIn
+  // has the session by then, so bring the dashboard forward and close this.
+  authWindow.webContents.on('will-redirect', (event, target) => {
+    if (isAllowedNavigation(target)) {
+      event.preventDefault();
+      showMainWindow();
+      authWindow?.close();
+    }
+  });
+  authWindow.webContents.on('will-navigate', (event, target) => {
+    if (isAllowedNavigation(target)) {
+      event.preventDefault();
+      showMainWindow();
+      authWindow?.close();
+    }
+  });
+  await authWindow.loadURL(url);
 }
 
 function createTray() {

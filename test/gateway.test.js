@@ -122,7 +122,7 @@ describe('gateway integration', () => {
     assert.equal(target.pathname, '/deepai_code/desktop_auth/');
     assert.equal(target.searchParams.get('port'), String(port));
     assert.match(target.searchParams.get('state'), /^[0-9a-f]{64}$/);
-    assert.equal(flow.callbackUrl, `http://127.0.0.1:${port}/callback`);
+    assert.equal(flow.callbackUrl, `http://127.0.0.1:${port}/auth-callback`);
     assert.ok(flow.expiresAt > Date.now());
   });
 
@@ -180,6 +180,27 @@ describe('gateway integration', () => {
     assert.equal(callback.status, 303);
     assert.equal(callback.headers.get('location'), '/?signed_in=1');
     assert.match(callback.headers.get('set-cookie'), /dg_session=/);
+    const replay = await fetch(`${baseUrl}/callback?code=direct-code&state=${state}`, {
+      redirect: 'manual',
+      headers: { cookie: flow.loginCookie },
+    });
+    assert.equal(replay.status, 303);
+    assert.equal(replay.headers.get('location'), '/?auth_error=expired');
+  });
+
+  test('DeepAI delivered callbacks complete on /auth-callback automatically', async () => {
+    // Simulates exactly what a user's browser experiences: DeepAI hands the
+    // finished Google/Apple sign-in to /auth-callback on the loopback origin.
+    const flow = await startLogin();
+    const state = new URL(flow.url).searchParams.get('state');
+    const callback = await fetch(`${baseUrl}/auth-callback?code=direct-code&state=${state}`, {
+      redirect: 'manual',
+      headers: { cookie: flow.loginCookie },
+    });
+    assert.equal(callback.status, 303, 'the route DeepAI redirects to is served, not 404');
+    assert.equal(callback.headers.get('location'), '/?signed_in=1');
+    assert.match(callback.headers.get('set-cookie'), /dg_session=/);
+    // The flow is one-shot no matter which alias received it.
     const replay = await fetch(`${baseUrl}/callback?code=direct-code&state=${state}`, {
       redirect: 'manual',
       headers: { cookie: flow.loginCookie },
