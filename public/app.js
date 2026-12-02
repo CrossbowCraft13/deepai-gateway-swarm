@@ -1613,6 +1613,8 @@ function renderSwarm() {
       h('span', { class: 'tiny muted', text: formatRelativeTime(run.created_at) }),
     )))));
 
+  const identitySection = swarmIdentitiesSection(data, accounts);
+
   clear(view);
   view.append(...[
     head,
@@ -1623,8 +1625,136 @@ function renderSwarm() {
       h('div', { class: 'mt-2', text: t('swarm.recruitHint') }),
     ),
     table,
+    identitySection,
     runsSection,
   ].filter(Boolean));
+}
+
+const ACCOUNT_LABEL_BY_ID = () => new Map((state.swarm?.accounts ?? []).map((account) => [account.id, account]));
+
+function swarmIdentitiesSection(data, accounts) {
+  const identities = data.identities ?? [];
+  const counts = data.identity_counts ?? { available: 0, assigned: 0, total: 0 };
+  const head = h('div', { class: 'page__head row row--between row--wrap mt-3' },
+    h('div', {},
+      h('h2', { class: 'page__title', text: t('swarm.identitiesTitle') }),
+      h('p', { class: 'page__sub', text: t('swarm.identitiesSub', {
+        available: formatNumber(counts.available ?? 0),
+        assigned: formatNumber(counts.assigned ?? 0),
+      }) }),
+    ),
+    h('div', { class: 'row row--wrap' },
+      h('button', {
+        class: 'btn btn--secondary',
+        type: 'button',
+        text: t('swarm.identityImport'),
+        on: { click: () => openIdentityImportModal() },
+      }),
+      h('button', {
+        class: 'btn btn--primary',
+        type: 'button',
+        text: t('swarm.identityAutoAssign'),
+        on: { click: () => autoAssignIdentitiesAction() },
+      }),
+    ),
+  );
+  if (identities.length === 0) {
+    return section(t('swarm.identitiesTitle'), t('swarm.identitiesSub', {
+      available: formatNumber(counts.available ?? 0),
+      assigned: formatNumber(counts.assigned ?? 0),
+    }), h('div', { class: 'mt-2' }, h('div', { class: 'empty', text: t('swarm.identityEmpty') })));
+  }
+  const labelById = new Map(accounts.map((account) => [account.id, account.label || account.email]));
+  const rows = identities.map((identity) => h('tr', {},
+    h('td', {}, h('span', { class: 'mono tiny', text: identity.email_masked }),
+      identity.has_recovery ? h('div', { class: 'tiny muted', text: t('swarm.identityHasRecovery') }) : null),
+    h('td', {}, h('span', {
+      class: `badge ${identity.status === 'assigned' ? 'badge--violet' : identity.status === 'burned' ? 'badge--red' : 'badge--green'}`,
+      text: t(`swarm.identityStatus.${identity.status}`),
+    })),
+    h('td', { class: 'tiny muted', text: identity.account_id ? (labelById.get(identity.account_id) ?? `#${identity.account_id}`) : '—' }),
+    h('td', { class: 'num' }, h('button', {
+      class: 'btn btn--danger-ghost btn--sm',
+      type: 'button',
+      text: t('common.delete'),
+      on: { click: () => confirmDeleteIdentity(identity) },
+    })),
+  ));
+  return section(t('swarm.identitiesTitle'), t('swarm.identitiesSub', {
+    available: formatNumber(counts.available ?? 0),
+    assigned: formatNumber(counts.assigned ?? 0),
+  }), h('div', { class: 'mt-2' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+    h('thead', {}, h('tr', {},
+      h('th', { text: t('swarm.identityCol') }),
+      h('th', { text: t('swarm.tableStatus') }),
+      h('th', { text: t('swarm.identityLinked') }),
+      h('th', { class: 'num', text: t('swarm.tableActions') }),
+    )),
+    h('tbody', {}, ...rows),
+  ))));
+}
+
+function openIdentityImportModal() {
+  const input = h('textarea', {
+    class: 'input',
+    rows: 8,
+    placeholder: t('swarm.identityPlaceholder'),
+    spellcheck: false,
+  });
+  const submit = h('button', { class: 'btn btn--primary', type: 'button', text: t('swarm.identityImportSubmit') });
+  submit.addEventListener('click', async () => {
+    if (input.value.trim() === '') {
+      toast(t('swarm.identityImportEmpty'), 'error');
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const result = await api('/api/panel/swarm/identities', { method: 'POST', body: { text: input.value } });
+      closeModal();
+      toast(t('toast.identityImported', {
+        ok: result.imported ?? 0,
+        dupes: result.duplicates ?? 0,
+        bad: result.invalid ?? 0,
+      }));
+      await reloadSwarm();
+    } catch (error) {
+      toast(error.message, 'error');
+      submit.disabled = false;
+    }
+  });
+  openModal(t('swarm.identityImportTitle'), h('div', { class: 'stack' },
+    h('p', { class: 'muted', text: t('swarm.identityImportHint') }),
+    field(t('swarm.identityPlaceholderLabel'), input),
+    h('div', { class: 'row row--right' },
+      h('button', { class: 'btn btn--secondary', type: 'button', text: t('common.cancel'), on: { click: closeModal } }),
+      submit,
+    ),
+  ));
+}
+
+async function autoAssignIdentitiesAction() {
+  try {
+    const result = await api('/api/panel/swarm/identities/assign', { method: 'POST', body: {} });
+    if ((result.paired ?? 0) === 0) toast(t('toast.identityNoneToPair'));
+    else toast(t('toast.identityPaired', { count: result.paired }));
+    await reloadSwarm();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function confirmDeleteIdentity(identity) {
+  confirmAction({
+    title: t('swarm.identityDeleteTitle'),
+    body: t('swarm.identityDeleteBody', { email: identity.email_masked }),
+    label: t('common.delete'),
+    danger: true,
+    action: async () => {
+      await api(`/api/panel/swarm/identities/${encodeURIComponent(identity.id)}`, { method: 'DELETE' });
+      toast(t('toast.identityDeleted'));
+      await reloadSwarm();
+    },
+  });
 }
 
 async function reloadSwarm() {

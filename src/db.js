@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const statements = new WeakMap();
 
@@ -83,6 +83,8 @@ export function openDatabase(file) {
     migrateVersionTwo(db);
   } else if (current === 3) {
     migrateVersionThree(db);
+  } else if (current === 4) {
+    migrateVersionFour(db);
   }
   if (!memory) restrict(file);
   return db;
@@ -227,6 +229,20 @@ function createSchema(db) {
       account_id  INTEGER,
       created_at  INTEGER NOT NULL
     );
+
+    CREATE TABLE swarm_identities (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      email       TEXT NOT NULL UNIQUE,
+      password    TEXT,
+      recovery    TEXT,
+      note        TEXT,
+      status      TEXT NOT NULL DEFAULT 'available'
+                  CHECK (status IN ('available', 'assigned', 'burned')),
+      account_id  INTEGER REFERENCES swarm_accounts (id) ON DELETE SET NULL,
+      created_at  INTEGER NOT NULL
+    );
+
+    CREATE INDEX swarm_identity_status ON swarm_identities (status);
   `);
 }
 
@@ -303,6 +319,20 @@ function ensureSwarmTables(db) {
 
     CREATE INDEX IF NOT EXISTS swarm_status ON swarm_accounts (status);
 
+    CREATE TABLE IF NOT EXISTS swarm_identities (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      email       TEXT NOT NULL UNIQUE,
+      password    TEXT,
+      recovery    TEXT,
+      note        TEXT,
+      status      TEXT NOT NULL DEFAULT 'available'
+                  CHECK (status IN ('available', 'assigned', 'burned')),
+      account_id  INTEGER REFERENCES swarm_accounts (id) ON DELETE SET NULL,
+      created_at  INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS swarm_identity_status ON swarm_identities (status);
+
     CREATE TABLE IF NOT EXISTS swarm_runs (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       kind        TEXT NOT NULL CHECK (kind IN ('import', 'enroll', 'generate')),
@@ -339,6 +369,21 @@ function migrateVersionTwo(db) {
 }
 
 function migrateVersionThree(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    ensureSwarmTables(db);
+    writeSchemaVersion(db);
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+    }
+    throw error;
+  }
+}
+
+function migrateVersionFour(db) {
   db.exec('BEGIN IMMEDIATE');
   try {
     ensureSwarmTables(db);

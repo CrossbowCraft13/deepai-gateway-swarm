@@ -119,6 +119,85 @@ export function recentSwarmRuns(db, limit = 20) {
     .all(limit).map((row) => ({ ...row, account_id: row.account_id === null ? null : Number(row.account_id) }));
 }
 
+/* ----------------------------------------------------------- identity ledger */
+
+export function addIdentity(db, { email, password = null, recovery = null, note = null }) {
+  const now = Date.now();
+  const result = stmt(db, `INSERT INTO swarm_identities (email, password, recovery, note, created_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (email) DO NOTHING`).run(email, password, recovery, note, now);
+  if (Number(result.changes) === 0) {
+    return { identity: stmt(db, 'SELECT * FROM swarm_identities WHERE email = ?').get(email), duplicate: true };
+  }
+  return { identity: stmt(db, 'SELECT * FROM swarm_identities WHERE email = ?').get(email), duplicate: false };
+}
+
+export function identityById(db, id) {
+  return stmt(db, 'SELECT * FROM swarm_identities WHERE id = ?').get(id);
+}
+
+export function identityForAccount(db, accountId) {
+  return stmt(db, `SELECT * FROM swarm_identities WHERE account_id = ? AND status = 'assigned'`)
+    .get(accountId);
+}
+
+export function listIdentities(db) {
+  return stmt(db, 'SELECT * FROM swarm_identities ORDER BY created_at DESC, id DESC').all();
+}
+
+export function deleteIdentity(db, id) {
+  return Number(stmt(db, 'DELETE FROM swarm_identities WHERE id = ?').run(id).changes);
+}
+
+export function identityCounts(db) {
+  const rows = stmt(db, 'SELECT status, COUNT(*) AS n FROM swarm_identities GROUP BY status').all();
+  const counts = { available: 0, assigned: 0, burned: 0, total: 0 };
+  for (const row of rows) counts[row.status] = Number(row.n);
+  counts.total = rows.reduce((total, row) => total + Number(row.n), 0);
+  return counts;
+}
+
+/**
+ * Greedy pairing: oldest unclaimed waiting account gets the oldest available
+ * identity. Targets accounts parked behind the social gate; re-runs are safe.
+ */
+export function autoAssignIdentities(db) {
+  return transaction(db, () => {
+    const waiting = stmt(db, `SELECT a.* FROM swarm_accounts a
+      WHERE a.status = 'social_required'
+        AND NOT EXISTS (SELECT 1 FROM swarm_identities i WHERE i.account_id = a.id)
+      ORDER BY a.created_at ASC, a.id ASC`).all();
+    const available = stmt(db, `SELECT * FROM swarm_identities
+      WHERE status = 'available' ORDER BY created_at ASC, id ASC`).all();
+    const pairs = [];
+    const limit = Math.min(waiting.length, available.length);
+    for (let index = 0; index < limit; index += 1) {
+      stmt(db, `UPDATE swarm_identities SET status = 'assigned', account_id = ? WHERE id = ?`)
+        .run(waiting[index].id, available[index].id);
+      pairs.push({ accountId: Number(waiting[index].id), identityId: Number(available[index].id) });
+    }
+    return pairs;
+  });
+}
+
+export function publicIdentity(row, masked = true) {
+  const email = String(row.email ?? '');
+  const at = email.lastIndexOf('@');
+  const emailMasked = masked
+    ? (at > 0 ? `${email.slice(0, Math.min(2, at))}***${email.slice(at)}` : '***')
+    : email;
+  return {
+    id: Number(row.id),
+    email_masked: emailMasked,
+    provider: 'google',
+    status: row.status,
+    account_id: row.account_id === null ? null : Number(row.account_id),
+    has_password: Boolean(row.password),
+    has_recovery: Boolean(row.recovery),
+    created_at: Number(row.created_at),
+  };
+}
+
 export function withSwarmTransaction(db, fn) {
   return transaction(db, fn);
 }

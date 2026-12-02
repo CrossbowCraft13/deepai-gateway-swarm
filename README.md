@@ -207,6 +207,17 @@ Operational notes from living with the upstream:
   ones first — and remembers winners in the database for next time.
 - **Self-healing.** Accounts parked by an older bug are re-authorized
   automatically from their stored credentials one per maintenance cycle.
+- **Identity ledger.** One Google identity powers exactly one DeepAI
+  account, and identities are scarce. The Swarm tab includes a ledger:
+  paste the harvest from any bulk Google-account creator (for example
+  Auto-Gmail-Creator's `Created.txt`, `email:password[...]` lines with
+  flexible separators), press **Auto-assign**, and every consent-waiting
+  account is paired with its own identity. The account's connection helper
+  then presents the assigned identity's credentials at the moment of use —
+  nothing leaves the server except the masked listing. Google's own
+  safeguards (phone verification per handful of accounts, bot detection)
+  still apply when you build the harvest, so keep volume reasonable and
+  expect some attrition among freshly minted Google accounts.
 
 Swarm behaviour at a glance:
 

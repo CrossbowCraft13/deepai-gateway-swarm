@@ -2,7 +2,18 @@ import { readJson } from '../http/body.js';
 import { errorJson, json, html } from '../http/respond.js';
 import { ApiError, apiError } from './errors.js';
 import { assertSameOrigin, requireSession } from './shared.js';
-import { SWARM_STATUSES, swarmAccountById } from '../swarm/store.js';
+import {
+  SWARM_STATUSES,
+  swarmAccountById,
+  identityForAccount,
+  addIdentity,
+  autoAssignIdentities,
+  deleteIdentity,
+  identityById,
+  listIdentities,
+  identityCounts,
+  publicIdentity,
+} from '../swarm/store.js';
 import { publicAccount } from '../swarm/swarm.js';
 import { renderConnectPage } from '../web/connect-page.js';
 import { isPlainObject } from '../util.js';
@@ -33,6 +44,8 @@ export function registerSwarmRoutes(router, context) {
       ...status,
       accounts: swarm.listAccounts(),
       runs: swarm.listRuns(),
+      identities: listIdentities(db).map((row) => publicIdentity(row)),
+      identity_counts: identityCounts(db),
     });
   }));
 
@@ -54,18 +67,57 @@ export function registerSwarmRoutes(router, context) {
       const id = integerParam(params.id);
       const row = swarmAccountById(db, id);
       if (row === undefined) throw apiError(404, 'not_found', 'That swarm account does not exist.');
+      const identity = identityForAccount(db, id);
       html(res, 200, renderConnectPage({
         account: {
           label: row.label,
           email: row.email,
           password: row.password,
         },
+        identity: identity === undefined
+          ? null
+          : { email: identity.email, password: identity.password },
         gatewayOrigin: config.publicUrl,
       }));
     } catch (error) {
       sendSwarmError(res, logger, error);
     }
   });
+
+  router.post('/api/panel/swarm/identities', wrap(async ({ req, res }) => {
+    assertSameOrigin(req, config);
+    const body = await readJson(req, 512 * 1024);
+    if (!isPlainObject(body) || typeof body.text !== 'string') {
+      throw apiError(400, 'invalid_request', 'Send `{ "text": "...lines..." }`.');
+    }
+    const parsed = parseIdentityLines(body.text);
+    if (parsed.valid.length === 0) {
+      throw apiError(400, 'invalid_request', 'No `email password` pairs were found in that text.');
+    }
+    let imported = 0;
+    let duplicates = 0;
+    for (const entry of parsed.valid) {
+      const { duplicate } = addIdentity(db, entry);
+      if (duplicate) duplicates += 1;
+      else imported += 1;
+    }
+    json(res, 200, { ok: true, imported, duplicates, invalid: parsed.invalid });
+  }));
+
+  router.post('/api/panel/swarm/identities/assign', wrap(async ({ req, res }) => {
+    assertSameOrigin(req, config);
+    const pairs = autoAssignIdentities(db);
+    json(res, 200, { ok: true, paired: pairs.length, pairs });
+  }));
+
+  router.delete('/api/panel/swarm/identities/:id', wrap(async ({ req, res, params }) => {
+    assertSameOrigin(req, config);
+    const id = integerParam(params.id);
+    if (deleteIdentity(db, id) === 0) {
+      throw apiError(404, 'not_found', 'That identity does not exist.');
+    }
+    json(res, 200, { ok: true });
+  }));
 
   router.post('/api/panel/swarm/generate', wrap(async ({ req, res }) => {
     assertSameOrigin(req, config);
@@ -122,6 +174,38 @@ function rawCredentials(db, id) {
   const row = db.prepare('SELECT email, password FROM swarm_accounts WHERE id = ?').get(id);
   if (row === undefined || !row.email || !row.password) return null;
   return { email: row.email, password: row.password };
+}
+
+/**
+ * Parses identity harvest lines from bulk Google-account creators such as
+ * Auto-Gmail-Creator. Accepts `email:password[:recovery][:more…]` plus
+ * `,`/`|`/`;`/tab separators and arbitrary trailing fields; the email is
+ * whichever field contains an `@`.
+ */
+export function parseIdentityLines(text) {
+  const valid = [];
+  let invalid = 0;
+  for (const rawLine of String(text ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const fields = line.split(/[:|;\t,]+/).map((field) => field.trim()).filter((field) => field !== '');
+    if (fields.length < 2) {
+      invalid += 1;
+      continue;
+    }
+    const emailIndex = fields.findIndex((field) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(field));
+    if (emailIndex < 0 || emailIndex + 1 >= fields.length) {
+      invalid += 1;
+      continue;
+    }
+    valid.push({
+      email: fields[emailIndex].toLowerCase(),
+      password: fields[emailIndex + 1] || null,
+      recovery: fields[emailIndex + 2] || null,
+      note: fields.length > emailIndex + 3 ? fields.slice(emailIndex + 3).join(' ') : null,
+    });
+  }
+  return { valid, invalid };
 }
 
 function integerParam(value) {

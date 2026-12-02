@@ -398,6 +398,67 @@ describe('swarm', () => {
     }
   });
 
+  test('identity ledger imports, masks and auto-assigns to waiting accounts', async () => {
+    // Ensure at least two consent-parked accounts exist for the pairing math.
+    upstreamState.gatedOnMint = true;
+    const made = await http('POST', '/api/panel/swarm/generate', { cookie: sessionCookie, body: { count: 2 } });
+    assert.equal(made.body.ok, 2, 'precondition generation succeeds');
+    upstreamState.gatedOnMint = false;
+
+    const harvest = [
+      '# harvest from Auto-Gmail-Creator',
+      'bot.one.4821@gmail.com:S0meth1ng!Strong:recover1@gmail.com',
+      'bot.two.777@gmail.com:Another-Pass-99',
+      'bot.one.4821@gmail.com:S0meth1ng!Strong',
+      'not-an-email-line',
+    ].join('\n');
+    const imported = await http('POST', '/api/panel/swarm/identities', {
+      cookie: sessionCookie,
+      body: { text: harvest },
+    });
+    assert.equal(imported.status, 200);
+    assert.equal(imported.body.imported, 2, 'duplicate and junk lines are counted, not stored');
+    assert.equal(imported.body.duplicates, 1);
+    assert.equal(imported.body.invalid, 1);
+
+    const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
+    assert.equal(listing.body.identity_counts.total, 2);
+    const serialised = JSON.stringify(listing.body);
+    assert.ok(!serialised.includes('S0meth1ng!Strong'), 'identity passwords never leave the server');
+    assert.ok(listing.body.identities[0].email_masked.includes('***'));
+    assert.equal(listing.body.identities[0].has_password, true);
+
+    const waitingBefore = listing.body.accounts.filter((a) => a.status === 'social_required').length;
+    assert.ok(waitingBefore >= 2, 'test precondition: consent-parked accounts exist');
+    const assigned = await http('POST', '/api/panel/swarm/identities/assign', {
+      cookie: sessionCookie,
+      body: {},
+    });
+    assert.equal(assigned.status, 200);
+    assert.ok(assigned.body.paired >= 2, 'greedy pairing covers the waiting accounts');
+    const after = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
+    assert.ok(after.body.identity_counts.assigned >= 2);
+    assert.equal(after.body.identity_counts.available, 0);
+
+    // The helper page of a linked account surfaces ITS assigned identity.
+    const linked = after.body.accounts.find((a) => a.status === 'social_required');
+    const page = await fetch(`${baseUrl}/swarm-connect/${linked.id}`, { headers: { cookie: sessionCookie } });
+    const markup = await page.text();
+    assert.match(markup, /@gmail\.com/, 'the assigned identity is presented at the moment of use');
+    assert.match(markup, /Assigned identity/);
+
+    // Removing a free identity works; assigned ones keep working until removed.
+    const spare = await http('POST', '/api/panel/swarm/identities', {
+      cookie: sessionCookie,
+      body: { text: 'spare.one@gmail.com:SparePass-11' },
+    });
+    assert.equal(spare.body.imported, 1);
+    const again = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
+    const spareRow = again.body.identities.find((i) => i.status === 'available');
+    const removed = await http('DELETE', `/api/panel/swarm/identities/${spareRow.id}`, { cookie: sessionCookie });
+    assert.equal(removed.status, 200);
+  });
+
   test('connection helper renders for a signed-in operator only', async () => {
     const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
     const victim = listing.body.accounts[0];

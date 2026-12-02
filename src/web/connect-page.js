@@ -11,7 +11,7 @@ import { escapeHtml } from './escape.js';
  * inside the isolated swarm-auth window, where the operator's personal
  * DeepAI session cannot interfere.
  */
-export function renderConnectPage({ account, gatewayOrigin }) {
+export function renderConnectPage({ account, identity = null, gatewayOrigin = '' }) {
   const hasCredentials = Boolean(account.email && account.password);
   const connectTargets = [
     { label: 'Google', url: 'https://api.deepai.org/accounts/google/login/?process=connect&next=%2Fdashboard%2Fprofile' },
@@ -20,6 +20,18 @@ export function renderConnectPage({ account, gatewayOrigin }) {
   const hiddenFields = hasCredentials
     ? `          <input type="hidden" name="username" value="${escapeHtml(account.email)}">
           <input type="hidden" name="password" value="${escapeHtml(account.password)}">`
+    : '';
+  const identityBlock = identity
+    ? `
+  <div class="step identity">
+    <h2><span class="num">&#9741;</span>Assigned identity for this account</h2>
+    <p>The ledger already picked a Google identity for this account. In the chooser in
+       step&nbsp;3, pick <strong>this</strong> one (&ldquo;Use another account&rdquo; if an old one is
+       preselected) and sign in with these credentials:</p>
+    <div class="creds">${escapeHtml(identity.email)}<br>&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;
+      <details><summary>Show identity password</summary>${escapeHtml(identity.password ?? 'not recorded')}</details>
+    </div>
+  </div>`
     : '';
   const autoScript = hasCredentials
     ? ''
@@ -59,6 +71,7 @@ export function renderConnectPage({ account, gatewayOrigin }) {
   iframe { display: block; width: 100%; height: 120px; border: 1px dashed rgba(128,128,128,.4);
            border-radius: 8px; margin-top: 10px; background: transparent; }
   .hint { font-size: 12px; opacity: .6; margin-top: 14px; }
+  .identity { border-color: rgba(112,0,255,.35); }
 </style>
 </head>
 <body>
@@ -93,6 +106,7 @@ export function renderConnectPage({ account, gatewayOrigin }) {
     <iframe id="frame" title="DeepAI sign-in result" sandbox="allow-forms allow-scripts allow-same-origin"></iframe>
   </div>
 
+${identityBlock}
   <div class="step">
     <h2><span class="num">3</span>Attach the identity</h2>
     <p>Pick the identity from step&nbsp;1 in the chooser (“Use another account” if an old one
