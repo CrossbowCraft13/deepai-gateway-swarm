@@ -70,7 +70,7 @@ test('version one users survive the schema migration', () => {
   const db = openDatabase(file);
   try {
     const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value;
-    assert.equal(version, '3');
+    assert.equal(version, '4');
     const columns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
     assert.deepEqual(columns, [
       'id', 'provider', 'subject', 'email', 'created_at', 'last_seen_at',
@@ -123,7 +123,7 @@ test('version two users gain the account columns', () => {
   const db = openDatabase(file);
   try {
     const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value;
-    assert.equal(version, '3');
+    assert.equal(version, '4');
     const columns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
     assert.deepEqual(columns, [
       'id', 'provider', 'subject', 'email', 'created_at', 'last_seen_at',

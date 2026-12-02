@@ -9,7 +9,7 @@ import {
 } from './shared.js';
 
 export function registerAnthropicRoutes(router, context) {
-  const { config, db, logger, catalog, upstream, gate } = context;
+  const { config, db, logger, catalog, upstream, gate, swarm } = context;
   const bodyGate = context.bodyGate ?? gate;
   const limiter = context.limiter ?? (config.limits.requestsPerMinute > 0
     ? new RateLimiter({ limit: config.limits.requestsPerMinute, windowMs: 60_000 })
@@ -32,6 +32,9 @@ export function registerAnthropicRoutes(router, context) {
     let status = 200;
     let aborter = null;
     let streamed = false;
+    let servedSwarmKey = null;
+    // Draw on the pooled swarm allowances when any account is ready.
+    const preferPool = swarm?.enabled === true && swarm.readyCount() > 0;
     try {
       auth = authenticateKey(req, db, config, 'anthropic');
       if (limiter !== null) {
@@ -78,11 +81,12 @@ export function registerAnthropicRoutes(router, context) {
         stop: input.stop,
         signal: aborter.signal,
         sessionId: newId('req_'),
-        apiKey: auth.user.upstream_key,
+        apiKey: preferPool ? null : auth.user.upstream_key,
       });
       const first = await events.next();
       if (first.done || first.value.type !== 'open') throw new Error('The upstream stream did not open.');
       opened = true;
+      if (typeof first.value?.key === 'string') servedSwarmKey = first.value.key;
 
       if (input.stream) {
         sseStart(res);
@@ -258,6 +262,9 @@ export function registerAnthropicRoutes(router, context) {
         };
       }
       if (auth !== undefined) {
+        if (succeeded && preferPool && servedSwarmKey !== null) {
+          swarm.noteServed(servedSwarmKey, billable?.totalTokens ?? 0);
+        }
         recordUsage(db, logger, {
           userId: auth.user.id,
           keyId: auth.row.id,

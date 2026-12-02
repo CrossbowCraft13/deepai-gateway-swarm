@@ -139,7 +139,7 @@ export class KeyPool {
 }
 
 export class UpstreamClient {
-  constructor({ config, logger, fetchImpl }) {
+  constructor({ config, logger, fetchImpl, hooks = {} }) {
     this.config = config;
     this.logger = logger;
     this.fetchImpl = fetchImpl ?? globalThis.fetch;
@@ -148,6 +148,7 @@ export class UpstreamClient {
     this.timeoutMs = config.upstream.timeoutMs;
     this.idleTimeoutMs = config.upstream.idleTimeoutMs;
     this.pool = new KeyPool(config.upstream.keys);
+    this.hooks = hooks;
     this.checkInPending = null;
   }
 
@@ -212,12 +213,14 @@ export class UpstreamClient {
           pool.cooldown(handle.entry, 10 * 60_000);
           excluded.add(handle.entry);
           lastError = mapped;
+          this.hooks?.onReject?.(mapped.code, handle.entry.key, 10 * 60_000);
           continue;
         }
         if (mapped.code === 'RATE_LIMIT') {
           pool.cooldown(handle.entry, Math.min(60_000, mapped.retryAfterMs ?? 30_000));
           excluded.add(handle.entry);
           lastError = mapped;
+          this.hooks?.onReject?.(mapped.code, handle.entry.key, mapped.retryAfterMs ?? 30_000);
           continue;
         }
         if (mapped.code === 'CAPACITY') {
@@ -235,7 +238,7 @@ export class UpstreamClient {
       noteRelay();
       let complete = false;
       try {
-        yield { type: 'open' };
+        yield { type: 'open', key: handle.entry.key };
         if (params.model.api === 'openai-responses') {
           yield* this.responsesEvents(response, signal);
         } else {

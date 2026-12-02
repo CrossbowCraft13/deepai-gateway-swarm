@@ -74,6 +74,15 @@ export async function readAllowance(fetchImpl, upstream, apiKey) {
     }
     return { ok: false, code: 'rejected', error: 'the key was rejected by DeepAI' };
   }
+  if (payload !== null && typeof payload === 'object' && payload.error !== undefined && payload.error !== null) {
+    const code = typeof payload.error.code === 'string' ? payload.error.code : '';
+    if (code === 'social_login_required') {
+      return { ok: false, code: 'social-login-required', error: 'DeepAI Code requires a Google or Apple account' };
+    }
+    if (code === 'theos_exhausted') {
+      return { ok: false, code: 'exhausted', error: 'the daily allowance is spent' };
+    }
+  }
   if (!response.ok) return { ok: false, code: 'http', error: `DeepAI answered HTTP ${response.status}` };
   return { ok: true, allowance: allowanceFromPayload(payload) };
 }

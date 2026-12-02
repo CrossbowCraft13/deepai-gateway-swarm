@@ -12,7 +12,7 @@ import {
 } from './shared.js';
 
 export function registerOpenAIRoutes(router, context) {
-  const { config, db, logger, catalog, upstream, gate } = context;
+  const { config, db, logger, catalog, upstream, gate, swarm } = context;
   const bodyGate = context.bodyGate ?? gate;
   const limiter = context.limiter ?? (config.limits.requestsPerMinute > 0
     ? new RateLimiter({ limit: config.limits.requestsPerMinute, windowMs: 60_000 })
@@ -97,7 +97,7 @@ export function registerOpenAIRoutes(router, context) {
   });
 
   router.post('/v1/chat/completions', async ({ req, res }) => {
-    await chatCompletion({ req, res, config, db, logger, catalog, upstream, gate, bodyGate, admit });
+    await chatCompletion({ req, res, config, db, logger, catalog, upstream, gate, bodyGate, admit, swarm });
   });
 }
 
@@ -135,7 +135,7 @@ function sendError(req, res, logger, error, dialect = 'openai') {
   }
 }
 
-async function chatCompletion({ req, res, config, db, logger, catalog, upstream, gate, bodyGate, admit }) {
+async function chatCompletion({ req, res, config, db, logger, catalog, upstream, gate, bodyGate, admit, swarm }) {
   let auth;
   let model;
   let input;
@@ -152,6 +152,10 @@ async function chatCompletion({ req, res, config, db, logger, catalog, upstream,
   let status = 200;
   let streamed = false;
   let aborter = null;
+  let servedSwarmKey = null;
+  // When the swarm holds ready accounts, route through the fused pool so
+  // requests draw on pooled daily allowances instead of one person's quota.
+  const preferPool = swarm?.enabled === true && swarm.readyCount() > 0;
   try {
     auth = admit(req, 'openai');
     bodyRelease = bodyGate.tryAcquire();
@@ -189,7 +193,7 @@ async function chatCompletion({ req, res, config, db, logger, catalog, upstream,
       reasoningEffort: input.reasoningEffort,
       signal: aborter.signal,
       sessionId: newId('req_'),
-      apiKey: auth.user.upstream_key,
+      apiKey: preferPool ? null : auth.user.upstream_key,
     });
 
     const first = await events.next();
@@ -197,6 +201,7 @@ async function chatCompletion({ req, res, config, db, logger, catalog, upstream,
       throw new Error('The upstream stream did not open.');
     }
     opened = true;
+    if (typeof first.value?.key === 'string') servedSwarmKey = first.value.key;
 
     if (input.stream) {
       sseStart(res);
@@ -344,7 +349,11 @@ async function chatCompletion({ req, res, config, db, logger, catalog, upstream,
         totalTokens: promptTokens + outputTokens,
       };
     }
-    if (auth !== undefined) recordUsage(db, logger, {
+    if (auth !== undefined) {
+      if (succeeded && preferPool && servedSwarmKey !== null) {
+        swarm.noteServed(servedSwarmKey, billable?.totalTokens ?? 0);
+      }
+      recordUsage(db, logger, {
       userId: auth?.user.id ?? 0,
       keyId: auth?.row.id ?? null,
       keyName: auth?.row.name ?? '',
@@ -358,6 +367,7 @@ async function chatCompletion({ req, res, config, db, logger, catalog, upstream,
       durationMs: Date.now() - startedAt,
       firstTokenMs,
     });
+    }
   }
 }
 

@@ -33,13 +33,14 @@ export function registerAuthRoutes(router, context) {
   const { config, db, logger } = context;
   const fetchImpl = context.fetchImpl ?? globalThis.fetch;
   const onSignIn = context.onSignIn ?? (() => {});
+  const swarmRecruit = context.swarmRecruit ?? (async () => {});
   const flows = new Map();
   const limiter = new RateLimiter({
     limit: config.auth.loginAttempts,
     windowMs: config.auth.loginWindowMs,
   });
 
-  const startFlow = (req) => {
+  const startFlow = (req, url) => {
     const now = Date.now();
     for (const [state, flow] of flows) {
       if (flow.expiresAt <= now) flows.delete(state);
@@ -69,21 +70,24 @@ export function registerAuthRoutes(router, context) {
     const port = advertisedCallbackPort(Number(req.socket?.localPort) || config.port);
     const state = randomBytes(32).toString('hex');
     const expiresAt = now + FLOW_TTL_MS;
-    const url = new URL('/deepai_code/desktop_auth/', config.upstream.origin);
-    url.searchParams.set('state', state);
-    url.searchParams.set('port', String(port));
+    const url2 = new URL('/deepai_code/desktop_auth/', config.upstream.origin);
+    url2.searchParams.set('state', state);
+    url2.searchParams.set('port', String(port));
     const callbackUrl = loopbackCallbackUrl(port);
+    const recruit = url?.searchParams?.get('swarm') === '1';
     flows.set(state, {
       expiresAt,
       address,
-      url: url.toString(),
+      url: url2.toString(),
       callbackUrl,
+      recruit,
     });
     return {
-      url: url.toString(),
+      url: url2.toString(),
       callbackUrl,
       expiresAt,
       state,
+      recruit,
     };
   };
 
@@ -107,7 +111,7 @@ export function registerAuthRoutes(router, context) {
     return false;
   };
 
-  const redeem = async (rawInput, loginState, address) => {
+  const redeem = async (rawInput, loginState, address, recruitFromBody = false) => {
     const parsed = parseCallbackInput(rawInput);
     if (parsed === null) return { ok: false, code: 'invalid_callback', status: 400 };
     if (loginState !== undefined && loginState !== parsed.state) {
@@ -134,9 +138,13 @@ export function registerAuthRoutes(router, context) {
       return { ok: false, code: 'not_allowed', status: 403 };
     }
     const socialStatus = await socialLoginStatus(fetchImpl, config, exchange.apiKey);
+    const recruiting = recruitFromBody === true || pending.recruit === true;
     if (socialStatus.status === 'required') {
-      logger.warn('DeepAI sign-in requires a social account');
-      return { ok: false, code: 'social_login_required', status: 403 };
+      if (!recruiting) {
+        logger.warn('DeepAI sign-in requires a social account');
+        return { ok: false, code: 'social_login_required', status: 403 };
+      }
+      logger.info('swarm recruit tolerating the social gate');
     }
     if (socialStatus.status === 'unavailable') {
       logger.warn('DeepAI sign-in could not read the account allowance; signing in anyway');
@@ -149,7 +157,14 @@ export function registerAuthRoutes(router, context) {
     });
     const session = createSession(db, user.id, config.auth.sessionTtlMs);
     onSignIn({ user, apiKey: exchange.apiKey });
-    return { ok: true, user, session };
+    if (recruiting) {
+      try {
+        await swarmRecruit(exchange.apiKey, username);
+      } catch (error) {
+        logger.warn(`swarm recruit failed: ${error?.message ?? error}`);
+      }
+    }
+    return { ok: true, user, session, recruited: recruiting };
   };
 
   const start = async ({ req, res, url }) => {
@@ -198,7 +213,12 @@ export function registerAuthRoutes(router, context) {
     if (!allowAttempt(req, res, true)) return;
     const loginCookie = loginCookieName(config);
     const body = await readJson(req, 16 * 1024);
-    const result = await redeem(typeof body.url === 'string' ? body.url : '');
+    const result = await redeem(
+      typeof body.url === 'string' ? body.url : '',
+      undefined,
+      undefined,
+      body.recruit === true,
+    );
     if (!result.ok) {
       res.setHeader('Set-Cookie', clearCookieValue(config, loginCookie));
       errorJson(res, result.status, result.code, signInMessage(result.code));
@@ -209,7 +229,7 @@ export function registerAuthRoutes(router, context) {
       clearCookieValue(config, loginCookie),
     ]);
     logger.info('signed in with a pasted DeepAI callback');
-    json(res, 200, { ok: true, user: publicUser(result.user) });
+    json(res, 200, { ok: true, user: publicUser(result.user), recruited: result.recruited === true });
   };
 
   router.get('/login', start);
