@@ -18,12 +18,14 @@ import { newestUpstreamKey } from './upstream/account.js';
 import { UpstreamClient } from './upstream/client.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerPanelRoutes, panelBootstrap, monthlyModelUsage } from './api/panel.js';
+import { registerSwarmRoutes } from './api/swarm.js';
 import { registerOpenAIRoutes } from './api/openai.js';
 import { registerAnthropicRoutes } from './api/anthropic.js';
 import { sessionCookieName, sessionFromRequest } from './auth/session.js';
 import { advertisedCallbackPort, loopbackCallbackUrl } from './auth/routes.js';
 import { renderModelsView } from './web/models-page.js';
 import { dashboardLocale, renderShell, translator } from './web/shell.js';
+import { Swarm } from './swarm/swarm.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -72,12 +74,34 @@ const catalog = new Catalog({
   },
 });
 
-const upstream = new UpstreamClient({ config, logger, fetchImpl: transport.fetch });
+/** Set right after the upstream client is constructed; hooks read it lazily. */
+let swarmRef = null;
+
+const upstream = new UpstreamClient({
+  config,
+  logger,
+  fetchImpl: transport.fetch,
+  hooks: {
+    onReject: (code, apiKey, retryAfterMs) => {
+      swarmRef?.noteUpstreamReject?.(apiKey, code, retryAfterMs);
+    },
+  },
+});
 const gate = new ConcurrencyGate(config.upstream.maxConcurrent);
 const bodyGate = new ConcurrencyGate(Math.max(8, config.upstream.maxConcurrent));
 const apiLimiter = config.limits.requestsPerMinute > 0
   ? new RateLimiter({ limit: config.limits.requestsPerMinute, windowMs: 60_000 })
   : null;
+
+const swarm = new Swarm({
+  config,
+  db,
+  logger,
+  fetchImpl: transport.fetch,
+  upstream,
+});
+swarmRef = swarm;
+swarm.start();
 
 const router = new Router();
 registerAuthRoutes(router, {
@@ -91,15 +115,19 @@ registerAuthRoutes(router, {
       logger.warn(`model catalog after sign-in: ${error?.message ?? error}`);
     });
   },
+  swarmRecruit: (apiKey, username) => swarm.recruit(apiKey, username),
 });
 registerPanelRoutes(router, {
   config, db, logger, catalog, upstream, fetchImpl: transport.fetch,
 });
+registerSwarmRoutes(router, {
+  config, db, logger, swarm, fetchImpl: transport.fetch,
+});
 registerOpenAIRoutes(router, {
-  config, db, logger, catalog, upstream, gate, bodyGate, limiter: apiLimiter,
+  config, db, logger, catalog, upstream, gate, bodyGate, limiter: apiLimiter, swarm,
 });
 registerAnthropicRoutes(router, {
-  config, db, logger, catalog, upstream, gate, bodyGate, limiter: apiLimiter,
+  config, db, logger, catalog, upstream, gate, bodyGate, limiter: apiLimiter, swarm,
 });
 
 const server = createServer((req, res) => {
@@ -381,6 +409,7 @@ function shutdown(signal) {
   closing = true;
   logger.info(`${signal}: shutting down`);
   catalog.stop();
+  swarm.stop();
   clearInterval(maintenanceTimer);
   server.close(() => {
     cleanup();

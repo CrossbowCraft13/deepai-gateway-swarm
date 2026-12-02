@@ -120,6 +120,25 @@ export function loadConfig(env = process.env) {
       usageMaxRows: integerSetting(env, 'USAGE_MAX_ROWS', 250_000, 0, 10_000_000),
     },
 
+    swarm: {
+      enabled: booleanSetting(env, 'SWARM_ENABLED', true),
+      maxAccounts: integerSetting(env, 'SWARM_MAX_ACCOUNTS', 48, 1, 512),
+      // Maintenance cadence for probing/reactivating swarm accounts.
+      probeMinutes: integerSetting(env, 'SWARM_PROBE_MINUTES', 20, 1, 720),
+      // When greater than the ready count, the factory creates replacement
+      // accounts on its own schedule. 0 keeps the factory manual-only.
+      maintainReady: integerSetting(env, 'SWARM_MAINTAIN_READY', 0, 0, 256),
+      mailProvider: ['mailtm', 'tempmail'].includes(String(env.SWARM_MAIL_PROVIDER ?? 'mailtm').trim().toLowerCase())
+        ? String(env.SWARM_MAIL_PROVIDER ?? 'mailtm').trim().toLowerCase()
+        : 'mailtm',
+      mailBase: String(env.SWARM_MAIL_BASE ?? '').trim()
+        || (String(env.SWARM_MAIL_PROVIDER ?? 'mailtm').trim().toLowerCase() === 'tempmail'
+          ? 'https://api.internal.temp-mail.io'
+          : 'https://api.mail.tm'),
+      mailDomain: String(env.SWARM_MAIL_DOMAIN ?? '').trim(),
+      identityOrigin: String(env.SWARM_WEB_ORIGIN ?? '').trim() || 'https://deepai.org',
+    },
+
     version: '2.2.1',
   };
 

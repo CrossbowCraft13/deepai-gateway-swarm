@@ -32,6 +32,7 @@ const state = {
   summary: null,
   keys: null,
   models: null,
+  swarm: null,
   range: '7d',
   route: 'home',
   renderId: 0,
@@ -454,6 +455,7 @@ async function logOut() {
   state.summary = null;
   state.keys = null;
   state.models = null;
+  state.swarm = null;
   renderAccountBadge();
   toast(t('toast.signedOut'));
   if (location.hash !== '#/') location.hash = '#/';
@@ -465,7 +467,7 @@ authButton.addEventListener('click', logOut);
 
 function currentRoute() {
   const routeName = location.hash.replace(/^#\/?/, '').split('?')[0];
-  return ['models', 'keys'].includes(routeName) ? routeName : 'home';
+  return ['models', 'keys', 'swarm'].includes(routeName) ? routeName : 'home';
 }
 
 function markNav(route) {
@@ -532,6 +534,10 @@ async function render() {
       if (state.keys === null) state.keys = await api('/api/panel/keys');
       if (renderId !== state.renderId) return;
       renderKeys();
+    } else if (state.route === 'swarm') {
+      state.swarm = await api('/api/panel/swarm');
+      if (renderId !== state.renderId) return;
+      renderSwarm();
     } else {
       const embedded = summaryForRange(state.range);
       if (embedded !== null) state.summary = embedded;
@@ -1434,6 +1440,314 @@ function confirmRotate(key) {
     },
   });
 }
+
+
+const SWARM_BADGES = {
+  checking: 'badge--gray',
+  ready: 'badge--green',
+  cooling: 'badge--amber',
+  exhausted: 'badge--amber',
+  social_required: 'badge--violet',
+  dead: 'badge--red',
+};
+
+function swarmStatusLabel(status) {
+  return t(`swarm.status.${status}`);
+}
+
+function swarmSourceLabel(source) {
+  return t(`swarm.source.${source}`);
+}
+
+function swarmAllowanceCell(account) {
+  if (account.status === 'dead') return h('span', { class: 'tiny muted', text: t('swarm.deadAllowance') });
+  const balance = account.balance === null || account.balance === undefined ? null : Number(account.balance);
+  const granted = account.granted === null || account.granted === undefined ? null : Number(account.granted);
+  if (balance === null) return h('span', { class: 'tiny muted', text: '—' });
+  const pct = granted !== null && granted > 0 ? Math.min(100, Math.round((balance / granted) * 100)) : null;
+  return h('div', { class: 'stack' },
+    h('div', { class: 'tiny mono', text: `${account.balance} / ${account.granted ?? '—'}` }),
+    pct !== null ? h('div', { class: 'bar mt-2' }, h('div', {
+      class: `bar__fill ${pct <= 20 ? 'bar__fill--warn' : ''}`,
+      style: `width:${pct}%`,
+    })) : null,
+  );
+}
+
+function swarmAccountRow(account) {
+  const actions = h('div', { class: 'row row--right row--wrap' });
+  if (account.status !== 'dead') {
+    actions.append(h('button', {
+      class: 'btn btn--ghost btn--sm',
+      type: 'button',
+      text: t('swarm.probe'),
+      on: { click: () => probeSwarmAccount(account) },
+    }));
+  }
+  if (account.has_credentials) {
+    actions.append(h('button', {
+      class: 'btn btn--ghost btn--sm',
+      type: 'button',
+      text: t('swarm.credentials'),
+      on: { click: () => showSwarmCredentials(account) },
+    }));
+  }
+  actions.append(h('button', {
+    class: 'btn btn--danger-ghost btn--sm',
+    type: 'button',
+    text: t('common.delete'),
+    on: { click: () => confirmRemoveSwarmAccount(account) },
+  }));
+  const resetAt = account.refresh_at ? Date.parse(account.refresh_at) : null;
+  return h('tr', {},
+    h('td', {},
+      h('div', { class: 'model-row__name', text: account.label || t('swarm.unnamed') }),
+      h('div', { class: 'tiny mono muted', text: account.api_key_masked }),
+      account.email ? h('div', { class: 'tiny muted mt-2', text: account.email }) : null,
+    ),
+    h('td', { class: 'tiny muted', text: swarmSourceLabel(account.source) }),
+    h('td', {}, h('span', { class: `badge ${SWARM_BADGES[account.status] ?? 'badge--gray'}` },
+      h('span', { class: 'dot' }),
+      swarmStatusLabel(account.status),
+    )),
+    h('td', { style: 'min-width:140px' }, swarmAllowanceCell(account)),
+    h('td', { class: 'tiny muted', text: resetAt ? formatDateTime(resetAt) : '—' }),
+    h('td', { class: 'num' },
+      h('div', { class: 'tiny mono', text: formatNumber(account.requests_total) }),
+      h('div', { class: 'tiny muted', text: formatCompactNumber(account.tokens_total) }),
+    ),
+    h('td', { class: 'tiny muted', text: account.last_used_at ? formatRelativeTime(account.last_used_at) : '—' }),
+    h('td', { class: 'num' }, actions),
+  );
+}
+
+function renderSwarm() {
+  const data = state.swarm;
+  if (data?.enabled !== true) {
+    clear(view);
+    view.append(
+      h('div', { class: 'page__head' },
+        h('h1', { class: 'page__title', text: t('swarm.title') }),
+        h('p', { class: 'page__sub', text: t('swarm.disabled') }),
+      ),
+      h('div', { class: 'card empty', text: t('swarm.disabledBody') }),
+    );
+    return;
+  }
+  const counts = data.counts ?? {};
+  const served = (data.accounts ?? []).reduce(
+    (acc, account) => ({ requests: acc.requests + account.requests_total, tokens: acc.tokens + account.tokens_total }),
+    { requests: 0, tokens: 0 },
+  );
+  const pending = (counts.checking ?? 0) + (counts.cooling ?? 0) + (counts.exhausted ?? 0);
+
+  const head = h('div', { class: 'page__head row row--between row--wrap' },
+    h('div', {},
+      h('h1', { class: 'page__title', text: t('swarm.title') }),
+      h('p', { class: 'page__sub', text: t('swarm.subtitle') }),
+    ),
+    h('div', { class: 'row row--wrap' },
+      h('a', {
+        class: 'btn btn--ghost',
+        href: '/login?swarm=1',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: t('swarm.recruitButton'),
+      }),
+      h('button', {
+        class: 'btn btn--secondary',
+        type: 'button',
+        text: t('swarm.importButton'),
+        on: { click: () => openSwarmImportModal() },
+      }),
+      h('button', {
+        class: 'btn btn--primary',
+        type: 'button',
+        text: t('swarm.generateButton'),
+        on: { click: () => openSwarmGenerateModal() },
+      }),
+    ),
+  );
+
+  const metrics = h('div', { class: 'grid grid--metrics' },
+    metricCard(t('swarm.readyMetric'), formatNumber(counts.ready ?? 0), t('swarm.readyFoot', { total: formatNumber(counts.total ?? 0), max: formatNumber(data.maxAccounts ?? 0) })),
+    metricCard(t('swarm.pendingMetric'), formatNumber(pending), t('swarm.pendingFoot')),
+    metricCard(t('swarm.consentsMetric'), formatNumber(counts.social_required ?? 0), t('swarm.consentsFoot')),
+    metricCard(t('swarm.servedMetric'), formatCompactNumber(served.requests), t('swarm.servedFoot', { tokens: formatCompactNumber(served.tokens) })),
+  );
+
+  const accounts = data.accounts ?? [];
+  const table = accounts.length === 0
+    ? h('div', { class: 'card empty mt-3' },
+        h('div', { class: 'empty__title', text: t('swarm.emptyTitle') }),
+        h('div', { text: t('swarm.emptyBody') }),
+      )
+    : h('div', { class: 'card card--flush mt-3' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {},
+          h('th', { text: t('swarm.tableAccount') }),
+          h('th', { text: t('swarm.tableSource') }),
+          h('th', { text: t('swarm.tableStatus') }),
+          h('th', { text: t('swarm.tableAllowance') }),
+          h('th', { text: t('swarm.tableReset') }),
+          h('th', { class: 'num', text: t('swarm.tableServed') }),
+          h('th', { text: t('swarm.tableLastUsed') }),
+          h('th', { class: 'num', text: t('swarm.tableActions') }),
+        )),
+        h('tbody', {}, ...accounts.map((account) => swarmAccountRow(account))),
+      )));
+
+  const runs = data.runs ?? [];
+  const runsSection = runs.length === 0 ? null : section(t('swarm.runsTitle'), t('swarm.runsSub'),
+    h('div', { class: 'mt-2' }, h('div', { class: 'stack' }, ...runs.slice(0, 8).map((run) => h('div', { class: 'row row--between' },
+      h('span', { class: `badge ${run.outcome === 'ok' ? 'badge--green' : run.outcome === 'partial' ? 'badge--amber' : 'badge--red'}`, text: t(`swarm.run.${run.outcome}`) }),
+      h('span', { class: 'tiny muted', text: run.detail ?? '' }),
+      h('span', { class: 'tiny muted', text: formatRelativeTime(run.created_at) }),
+    )))));
+
+  clear(view);
+  view.append(...[
+    head,
+    metrics,
+    h('div', { class: 'note note--info mt-3', text: t('swarm.poolNote') }),
+    h('div', { class: 'note mt-3', text: t('swarm.factoryNote') }),
+    table,
+    runsSection,
+  ].filter(Boolean));
+}
+
+async function reloadSwarm() {
+  state.swarm = await api('/api/panel/swarm');
+  renderSwarm();
+}
+
+async function probeSwarmAccount(account) {
+  try {
+    await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/refresh`, { method: 'POST', body: {} });
+    toast(t('toast.swarmRefreshed'));
+    await reloadSwarm();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function confirmRemoveSwarmAccount(account) {
+  confirmAction({
+    title: t('swarm.deleteTitle'),
+    body: t('swarm.deleteBody', { label: account.label || account.api_key_masked }),
+    label: t('common.delete'),
+    danger: true,
+    action: async () => {
+      await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
+      toast(t('toast.swarmDeleted'));
+      await reloadSwarm();
+    },
+  });
+}
+
+function openSwarmImportModal() {
+  const input = h('textarea', {
+    class: 'input',
+    rows: 6,
+    placeholder: t('swarm.importPlaceholder'),
+    spellcheck: false,
+  });
+  const submit = h('button', {
+    class: 'btn btn--primary',
+    type: 'button',
+    text: t('swarm.importSubmit'),
+  });
+  submit.addEventListener('click', async () => {
+    const keys = String(input.value ?? '')
+      .split(/[\s,;]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 16);
+    if (keys.length === 0) {
+      toast(t('swarm.importEmpty'), 'error');
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const result = await api('/api/panel/swarm/keys', { method: 'POST', body: { keys } });
+      closeModal();
+      toast(t('toast.swarmImported', { ok: result.admitted ?? 0, failed: result.failed ?? 0 }));
+      await reloadSwarm();
+    } catch (error) {
+      toast(error.message, 'error');
+      submit.disabled = false;
+    }
+  });
+  openModal(t('swarm.importTitle'), h('div', { class: 'stack' },
+    h('p', { class: 'muted', text: t('swarm.importHint') }),
+    field(t('swarm.importPlaceholderLabel'), input),
+    h('div', { class: 'row row--right' },
+      h('button', { class: 'btn btn--secondary', type: 'button', text: t('common.cancel'), on: { click: closeModal } }),
+      submit,
+    ),
+  ));
+}
+
+function openSwarmGenerateModal() {
+  const countSelect = select([
+    { value: '1', label: t('swarm.generateOne') },
+    { value: '2', label: t('swarm.generateTwo') },
+    { value: '3', label: t('swarm.generateThree') },
+    { value: '4', label: t('swarm.generateFour') },
+  ], '1');
+  const submit = h('button', {
+    class: 'btn btn--primary',
+    type: 'button',
+    text: t('swarm.generateSubmit'),
+  });
+  submit.addEventListener('click', async () => {
+    submit.disabled = true;
+    submit.textContent = t('swarm.generateRunning');
+    try {
+      const result = await api('/api/panel/swarm/generate', {
+        method: 'POST',
+        body: { count: Number(countSelect.value) || 1 },
+      });
+      closeModal();
+      if ((result.failed ?? 0) > 0) {
+        toast(t('toast.swarmGeneratedPartial', { ok: result.ok, pending: result.pending, failed: result.failed }), 'error');
+      } else {
+        toast(t('toast.swarmGenerated', { ok: result.ok, pending: result.pending }));
+      }
+      await reloadSwarm();
+    } catch (error) {
+      toast(error.message, 'error');
+      submit.disabled = false;
+      submit.textContent = t('swarm.generateSubmit');
+    }
+  });
+  openModal(t('swarm.generateTitle'), h('div', { class: 'stack' },
+    h('p', { class: 'muted', text: t('swarm.generateHint') }),
+    field(t('swarm.generateCountLabel'), countSelect),
+    h('div', { class: 'row row--right' },
+      h('button', { class: 'btn btn--secondary', type: 'button', text: t('common.cancel'), on: { click: closeModal } }),
+      submit,
+    ),
+  ));
+}
+
+async function showSwarmCredentials(account) {
+  try {
+    const result = await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/credentials`, { method: 'POST', body: {} });
+    const rows = h('div', { class: 'stack' },
+      accountRow(t('swarm.credentialsEmail'), result.email),
+      accountRow(t('swarm.credentialsPassword'), result.password),
+      h('p', { class: 'tiny muted', text: t('swarm.credentialsHint') }),
+    );
+    openModal(t('swarm.credentialsTitle'), h('div', { class: 'stack' },
+      rows,
+      h('div', { class: 'row row--right' },
+        h('button', { class: 'btn btn--primary', type: 'button', text: t('common.done'), on: { click: closeModal } }),
+      ),
+    ));
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 
 
 localeButton.addEventListener('click', (event) => {

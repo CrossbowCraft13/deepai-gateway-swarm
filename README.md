@@ -141,6 +141,14 @@ See [`.env.example`](.env.example) for the complete list. The important ones:
 | `MAX_CONCURRENT` | `16` | Upstream completion concurrency per process. |
 | `USAGE_RETENTION_DAYS` | `90` | Usage rows older than this are pruned. |
 | `USAGE_MAX_ROWS` | `250000` | Hard cap on usage rows; oldest are pruned first. `0` disables it. |
+| `SWARM_ENABLED` | `1` | Swarm tab and pooled upstream routing. |
+| `SWARM_MAX_ACCOUNTS` | `48` | Ceiling on pooled swarm accounts. |
+| `SWARM_PROBE_MINUTES` | `20` | Allowance probe cadence for the pool. |
+| `SWARM_MAINTAIN_READY` | `0` | Target ready-account count the factory tops up to; `0` keeps it manual. |
+| `SWARM_MAIL_PROVIDER` | `mailtm` | Inbox backend: `mailtm` (mail.tm-compatible) or `tempmail` (temp-mail.io). |
+| `SWARM_MAIL_BASE` | provider default | Inbox API base URL used by the account factory. |
+| `SWARM_MAIL_DOMAIN` | provider default | Pin the signup mailbox domain. |
+| `SWARM_WEB_ORIGIN` | `https://deepai.org` | Origin used by the factory's signup headers. |
 
 Access rules:
 
@@ -154,6 +162,46 @@ Access rules:
 
 Changing the allowlist does not delete existing accounts, but every session
 and API call re-checks it immediately.
+
+## Swarm account pool
+
+The dashboard's **Swarm** tab manages a pooled fleet of DeepAI accounts. While
+at least one swarm account is ready, gateway requests draw on the pooled
+allowances automatically instead of a single person's quota; spent or
+rate-limited accounts step aside and come back on their own daily reset
+(DeepAI publishes each account's `refresh_at`, which the swarm watches).
+
+Three ways to grow the fleet:
+
+1. **Add keys** — paste upstream DeepAI Code keys; each is verified against
+   DeepAI before joining the pool.
+2. **Recruit** — the normal DeepAI sign-in, flagged for the swarm. Recruited
+   keys are stored and pooled alongside the signer's own dashboard account.
+3. **Generate** — the built-in account factory. It provisions a disposable
+   inbox (any mail.tm-compatible API), registers a fresh DeepAI account,
+   signs in, and completes the `desktop_auth` PKCE handshake to mint a Code
+   key — the same wire sequence the deepai.org sign-up dialog uses. Generated
+   accounts keep their e-mail and password (stored in the 0600 SQLite file) so
+   they are reused day after day.
+
+DeepAI currently serves `/deepai_code` only to accounts that also carry a
+Google or Apple sign-in. Imported and recruited keys are usually social
+already; freshly *generated* accounts land in **Awaiting consent** and move to
+the ready pool after one consent performed with their stored credentials (shown
+from the account's **Credentials** button). Generate at most a few accounts at
+a time, respect DeepAI's terms, and disable the factory (`SWARM_MAINTAIN_READY=0`)
+if you only ever recruit manually.
+
+Swarm behaviour at a glance:
+
+- Routing: ready swarm keys are fused into the upstream key pool; the gateway
+  spreads load, reacts to per-account 429s and withdraws rejected keys.
+- Daily reset: allowance probes flip accounts from *Spent*/*Cooling* back to
+  *Ready* once their allowance refresh time passes; no restart needed.
+- Attribution: every request served from the pool increments that account's
+  request and token counters, visible in the tab.
+- Secret handling: upstream keys are server-side only, mirroring the gateway's
+  existing posture — listings mask them, API answers never include them.
 
 ## Dashboard sign-in
 
@@ -396,7 +444,8 @@ src/
   auth/                  DeepAI callback sign-in, sessions
   http/                  router, body limits, responses, origin checks
   upstream/              DeepAI lane identity, transport, catalog, SSE client
-  api/                   OpenAI, Anthropic and dashboard JSON routes
+  api/                   OpenAI, Anthropic, swarm and dashboard JSON routes
+  swarm/                 pooled account store, factory, life-cycle
   web/models-page.js     server-rendered public model catalogue
 public/                  dashboard assets and en/pl/de/es/hi locales
 test/                    integration suite with a stub upstream

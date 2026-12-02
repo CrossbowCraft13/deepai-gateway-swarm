@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const statements = new WeakMap();
 
@@ -81,6 +81,8 @@ export function openDatabase(file) {
     migrateVersionOne(db);
   } else if (current === 2) {
     migrateVersionTwo(db);
+  } else if (current === 3) {
+    migrateVersionThree(db);
   }
   if (!memory) restrict(file);
   return db;
@@ -192,6 +194,39 @@ function createSchema(db) {
     CREATE INDEX usage_user_time ON usage (user_id, created_at);
     CREATE INDEX usage_key_time ON usage (key_id, created_at);
     CREATE INDEX usage_time ON usage (created_at);
+
+    CREATE TABLE swarm_accounts (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      label            TEXT NOT NULL DEFAULT '',
+      email            TEXT NOT NULL DEFAULT '',
+      password         TEXT,
+      api_key          TEXT NOT NULL UNIQUE,
+      source           TEXT NOT NULL CHECK (source IN ('imported', 'enrolled', 'generated')),
+      status           TEXT NOT NULL DEFAULT 'checking'
+                       CHECK (status IN ('checking', 'ready', 'cooling', 'exhausted', 'social_required', 'dead')),
+      balance          TEXT,
+      granted          TEXT,
+      refresh_at       TEXT,
+      checked_at       INTEGER,
+      error_code       TEXT,
+      requests_total   INTEGER NOT NULL DEFAULT 0,
+      tokens_total     INTEGER NOT NULL DEFAULT 0,
+      fail_count       INTEGER NOT NULL DEFAULT 0,
+      last_used_at     INTEGER,
+      cooldown_until   INTEGER,
+      created_at       INTEGER NOT NULL
+    );
+
+    CREATE INDEX swarm_status ON swarm_accounts (status);
+
+    CREATE TABLE swarm_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind        TEXT NOT NULL CHECK (kind IN ('import', 'enroll', 'generate')),
+      outcome     TEXT NOT NULL CHECK (outcome IN ('ok', 'failed', 'partial')),
+      detail      TEXT,
+      account_id  INTEGER,
+      created_at  INTEGER NOT NULL
+    );
   `);
 }
 
@@ -242,6 +277,43 @@ function migrateVersionOne(db) {
   }
 }
 
+function ensureSwarmTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS swarm_accounts (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      label            TEXT NOT NULL DEFAULT '',
+      email            TEXT NOT NULL DEFAULT '',
+      password         TEXT,
+      api_key          TEXT NOT NULL UNIQUE,
+      source           TEXT NOT NULL CHECK (source IN ('imported', 'enrolled', 'generated')),
+      status           TEXT NOT NULL DEFAULT 'checking'
+                       CHECK (status IN ('checking', 'ready', 'cooling', 'exhausted', 'social_required', 'dead')),
+      balance          TEXT,
+      granted          TEXT,
+      refresh_at       TEXT,
+      checked_at       INTEGER,
+      error_code       TEXT,
+      requests_total   INTEGER NOT NULL DEFAULT 0,
+      tokens_total     INTEGER NOT NULL DEFAULT 0,
+      fail_count       INTEGER NOT NULL DEFAULT 0,
+      last_used_at     INTEGER,
+      cooldown_until   INTEGER,
+      created_at       INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS swarm_status ON swarm_accounts (status);
+
+    CREATE TABLE IF NOT EXISTS swarm_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind        TEXT NOT NULL CHECK (kind IN ('import', 'enroll', 'generate')),
+      outcome     TEXT NOT NULL CHECK (outcome IN ('ok', 'failed', 'partial')),
+      detail      TEXT,
+      account_id  INTEGER,
+      created_at  INTEGER NOT NULL
+    );
+  `);
+}
+
 function migrateVersionTwo(db) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -254,6 +326,22 @@ function migrateVersionTwo(db) {
       ALTER TABLE users ADD COLUMN checked_at INTEGER;
       ALTER TABLE users ADD COLUMN metering TEXT;
     `);
+    ensureSwarmTables(db);
+    writeSchemaVersion(db);
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+    }
+    throw error;
+  }
+}
+
+function migrateVersionThree(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    ensureSwarmTables(db);
     writeSchemaVersion(db);
     db.exec('COMMIT');
   } catch (error) {
