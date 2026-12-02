@@ -1778,6 +1778,8 @@ function credentialCopyRow(label, value) {
  * the account carries a Google or Apple sign-in. Everything else about the
  * account is already done; this walks the user through that single consent.
  */
+const SWARM_MARKER = 'dg-swarm-auth';
+
 async function openSwarmFinishModal(account) {
   let credentials = null;
   try {
@@ -1824,14 +1826,24 @@ async function openSwarmFinishModal(account) {
     ),
     credentialCopyRow(t('swarm.credentialsEmail'), credentials.email),
     credentialCopyRow(t('swarm.credentialsPassword'), credentials.password),
-    h('div', { class: 'row row--between row--wrap' },
+    h('div', { class: 'row row--wrap' },
       h('a', {
         class: 'btn btn--secondary',
-        href: 'https://deepai.org/login',
+        href: `https://api.deepai.org/accounts/google/login/?process=connect&next=${encodeURIComponent('https://deepai.org/dashboard/profile')}#${SWARM_MARKER}`,
         target: '_blank',
         rel: 'noopener noreferrer',
-        text: t('swarm.finishOpen'),
+        text: t('swarm.finishConnectGoogle'),
       }),
+      h('a', {
+        class: 'btn btn--secondary',
+        href: `https://api.deepai.org/accounts/apple/login/?process=connect&next=${encodeURIComponent('https://deepai.org/dashboard/profile')}#${SWARM_MARKER}`,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: t('swarm.finishConnectApple'),
+      }),
+    ),
+    h('div', { class: 'row row--between row--wrap' },
+      h('span', { class: 'tiny muted', text: t('swarm.finishWindowNote') }),
       h('span', { class: 'spacer' }),
       check,
     ),

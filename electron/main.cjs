@@ -12,6 +12,7 @@ let service;
 let serverPort;
 let mainWindow;
 let authWindow;
+let swarmAuthWindow;
 let tray;
 let stopping = false;
 let isQuitting = false;
@@ -50,6 +51,8 @@ if (!app.requestSingleInstanceLock()) {
     tray = undefined;
     try { authWindow?.destroy(); } catch {}
     authWindow = undefined;
+    try { swarmAuthWindow?.destroy(); } catch {}
+    swarmAuthWindow = undefined;
   });
 }
 
@@ -133,7 +136,11 @@ async function createMainWindow() {
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isHttpUrl(url)) {
-      openExternalReliably(url);
+      if (isSwarmAuthUrl(url)) {
+        openSwarmAuthWindow(url).catch((error) => console.error('Could not open the account-connection window:', error));
+      } else {
+        openExternalReliably(url);
+      }
     }
     return { action: 'deny' };
   });
@@ -205,6 +212,71 @@ async function openAuthFallbackWindow(url) {
     }
   });
   await authWindow.loadURL(url);
+}
+
+/**
+ * Swarm consent window. Uses its own persistent partition so it is
+ * deliberately ISOLATED from the operator's personal DeepAI session (the
+ * default browser is usually already signed in as them, which would hijack
+ * the flow). Whatever account signs in here stays signed in for future
+ * consent rounds, like a built-in private window.
+ */
+async function openSwarmAuthWindow(url) {
+  if (swarmAuthWindow && !swarmAuthWindow.isDestroyed()) {
+    await swarmAuthWindow.loadURL(url);
+    swarmAuthWindow.show();
+    return;
+  }
+  swarmAuthWindow = new BrowserWindow({
+    width: 560,
+    height: 860,
+    title: 'DeepAI account connection',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: SWARM_AUTH_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  swarmAuthWindow.on('closed', () => {
+    swarmAuthWindow = undefined;
+  });
+  const conclude = () => {
+    showMainWindow();
+    if (swarmAuthWindow && !swarmAuthWindow.isDestroyed()) swarmAuthWindow.close();
+  };
+  swarmAuthWindow.webContents.on('will-redirect', (event, target) => {
+    // When DeepAI hands control back to the local gateway, the round trip is done.
+    if (isAllowedNavigation(target)) {
+      event.preventDefault();
+      conclude();
+    }
+  });
+  swarmAuthWindow.webContents.on('will-navigate', (event, target) => {
+    if (isAllowedNavigation(target)) {
+      event.preventDefault();
+      conclude();
+    }
+  });
+  await swarmAuthWindow.loadURL(url);
+}
+
+/** Finish-setup links carry this marker so they open in the isolated window. */
+const SWARM_AUTH_MARKER = 'dg-swarm-auth';
+const SWARM_AUTH_PARTITION = 'persist:swarm-auth';
+
+function isSwarmAuthUrl(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^www\./, '');
+    const onDeepai = host === 'deepai.org' || host === 'api.deepai.org';
+    return onDeepai
+      && (url.hash === `#${SWARM_AUTH_MARKER}`
+        || url.searchParams.get('process') === 'connect');
+  } catch {
+    return false;
+  }
 }
 
 function createTray() {
