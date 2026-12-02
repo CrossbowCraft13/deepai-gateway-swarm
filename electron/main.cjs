@@ -269,6 +269,9 @@ const SWARM_AUTH_PARTITION = 'persist:swarm-auth';
 function isSwarmAuthUrl(value) {
   try {
     const url = new URL(value);
+    // The gateway's own connection-helper pages also run isolated, so the
+    // swarm account's session never touches the operator partition.
+    if (url.origin === `${APP_ORIGIN}:${serverPort}` && url.pathname.startsWith('/swarm-connect/')) return true;
     const host = url.hostname.replace(/^www\./, '');
     const onDeepai = host === 'deepai.org' || host === 'api.deepai.org';
     return onDeepai

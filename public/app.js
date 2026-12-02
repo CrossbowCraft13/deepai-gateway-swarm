@@ -1558,8 +1558,9 @@ function renderSwarm() {
       h('a', {
         class: 'btn btn--ghost',
         href: '/login?swarm=1',
-        target: '_blank',
-        rel: 'noopener noreferrer',
+        // Same tab on purpose: the window's session cookie jar (the app's
+        // isolated partition in the desktop build) carries the sign-in into
+        // the callback, so a Google-born account recruits itself on landing.
         text: t('swarm.recruitButton'),
       }),
       h('button', {
@@ -1617,7 +1618,10 @@ function renderSwarm() {
     head,
     metrics,
     h('div', { class: 'note note--info mt-3', text: t('swarm.poolNote') }),
-    h('div', { class: 'note mt-3', text: t('swarm.factoryNote') }),
+    h('div', { class: 'note mt-3' },
+      h('div', { text: t('swarm.factoryNote') }),
+      h('div', { class: 'mt-2', text: t('swarm.recruitHint') }),
+    ),
     table,
     runsSection,
   ].filter(Boolean));
@@ -1778,16 +1782,7 @@ function credentialCopyRow(label, value) {
  * the account carries a Google or Apple sign-in. Everything else about the
  * account is already done; this walks the user through that single consent.
  */
-const SWARM_MARKER = 'dg-swarm-auth';
-
 async function openSwarmFinishModal(account) {
-  let credentials = null;
-  try {
-    credentials = await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/credentials`, { method: 'POST', body: {} });
-  } catch (error) {
-    toast(error.message, 'error');
-    return;
-  }
   const check = h('button', {
     class: 'btn btn--primary',
     type: 'button',
@@ -1824,29 +1819,17 @@ async function openSwarmFinishModal(account) {
         h('li', { text: t('swarm.finishStep4') }),
       ),
     ),
-    credentialCopyRow(t('swarm.credentialsEmail'), credentials.email),
-    credentialCopyRow(t('swarm.credentialsPassword'), credentials.password),
-    h('div', { class: 'row row--wrap' },
-      h('a', {
-        class: 'btn btn--secondary',
-        href: `https://api.deepai.org/accounts/google/login/?process=connect&next=${encodeURIComponent('https://deepai.org/dashboard/profile')}#${SWARM_MARKER}`,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        text: t('swarm.finishConnectGoogle'),
-      }),
-      h('a', {
-        class: 'btn btn--secondary',
-        href: `https://api.deepai.org/accounts/apple/login/?process=connect&next=${encodeURIComponent('https://deepai.org/dashboard/profile')}#${SWARM_MARKER}`,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        text: t('swarm.finishConnectApple'),
-      }),
-    ),
     h('div', { class: 'row row--between row--wrap' },
-      h('span', { class: 'tiny muted', text: t('swarm.finishWindowNote') }),
+      h('button', {
+        class: 'btn btn--primary',
+        type: 'button',
+        text: t('swarm.finishOpenHelper'),
+        on: { click: () => { window.open(`/swarm-connect/${account.id}`, '_blank', 'noopener'); } },
+      }),
       h('span', { class: 'spacer' }),
       check,
     ),
+    h('p', { class: 'tiny muted', text: t('swarm.finishWindowNote') }),
     h('p', { class: 'tiny muted', text: t('swarm.finishAuto') }),
   ));
 }

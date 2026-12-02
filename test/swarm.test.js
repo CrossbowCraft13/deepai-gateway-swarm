@@ -397,6 +397,24 @@ describe('swarm', () => {
       assert.ok(!serialised.includes(raw));
     }
   });
+
+  test('connection helper renders for a signed-in operator only', async () => {
+    const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
+    const victim = listing.body.accounts[0];
+    assert.ok(victim);
+
+    const denied = await fetch(`${baseUrl}/swarm-connect/${victim.id}`, { redirect: 'manual' });
+    assert.equal(denied.status, 401, 'helper leaks no credentials to signed-out visitors');
+
+    const page = await fetch(`${baseUrl}/swarm-connect/${victim.id}`, { headers: { cookie: sessionCookie } });
+    assert.equal(page.status, 200);
+    const markup = await page.text();
+    assert.match(markup, /accounts\/google\/login\/\?process=connect/);
+    assert.match(markup, /Connect Google/);
+    assert.ok(!markup.includes(UPSTREAM_KEY_GOOD), 'raw upstream keys never appear on the helper page');
+    const missing = await fetch(`${baseUrl}/swarm-connect/999999`, { headers: { cookie: sessionCookie } });
+    assert.equal(missing.status, 404);
+  });
 });
 
 function freePort() {

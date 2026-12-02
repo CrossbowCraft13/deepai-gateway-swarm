@@ -1,9 +1,10 @@
 import { readJson } from '../http/body.js';
-import { errorJson, json } from '../http/respond.js';
+import { errorJson, json, html } from '../http/respond.js';
 import { ApiError, apiError } from './errors.js';
 import { assertSameOrigin, requireSession } from './shared.js';
+import { SWARM_STATUSES, swarmAccountById } from '../swarm/store.js';
 import { publicAccount } from '../swarm/swarm.js';
-import { SWARM_STATUSES } from '../swarm/store.js';
+import { renderConnectPage } from '../web/connect-page.js';
 import { isPlainObject } from '../util.js';
 
 const MASK_THRESHOLD = 12;
@@ -45,6 +46,26 @@ export function registerSwarmRoutes(router, context) {
     const result = await swarm.importKeys(body.keys);
     json(res, 200, { ok: true, ...result });
   }));
+
+  router.get('/swarm-connect/:id', async ({ req, res, params }) => {
+    try {
+      const session = requireSession(req, db, config);
+      void session;
+      const id = integerParam(params.id);
+      const row = swarmAccountById(db, id);
+      if (row === undefined) throw apiError(404, 'not_found', 'That swarm account does not exist.');
+      html(res, 200, renderConnectPage({
+        account: {
+          label: row.label,
+          email: row.email,
+          password: row.password,
+        },
+        gatewayOrigin: config.publicUrl,
+      }));
+    } catch (error) {
+      sendSwarmError(res, logger, error);
+    }
+  });
 
   router.post('/api/panel/swarm/generate', wrap(async ({ req, res }) => {
     assertSameOrigin(req, config);
