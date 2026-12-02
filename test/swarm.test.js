@@ -459,20 +459,45 @@ describe('swarm', () => {
     assert.equal(removed.status, 200);
   });
 
-  test('connection helper renders for a signed-in operator only', async () => {
+  test('connection helper honours tickets and sessions, nothing else', async () => {
+    // Fixture: one dedicated gated account for this test's assertions.
+    upstreamState.gatedOnMint = true;
+    await http('POST', '/api/panel/swarm/generate', { cookie: sessionCookie, body: { count: 1 } });
+    upstreamState.gatedOnMint = false;
     const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
-    const victim = listing.body.accounts[0];
-    assert.ok(victim);
+    const victim = listing.body.accounts.find((entry) => entry.status === 'social_required');
+    assert.ok(victim, 'fixture: gated account exists');
 
+    // Signed-out with no ticket: refused (the pre-desktop 401 the user saw).
     const denied = await fetch(`${baseUrl}/swarm-connect/${victim.id}`, { redirect: 'manual' });
     assert.equal(denied.status, 401, 'helper leaks no credentials to signed-out visitors');
 
-    const page = await fetch(`${baseUrl}/swarm-connect/${victim.id}`, { headers: { cookie: sessionCookie } });
-    assert.equal(page.status, 200);
-    const markup = await page.text();
+    // Ticket flow: exactly how the isolated desktop window opens the helper.
+    const ticket = await http('GET', `/api/panel/swarm/accounts/${victim.id}/helper-ticket`, { cookie: sessionCookie });
+    assert.equal(ticket.status, 200);
+    assert.match(ticket.body.url, /\?t=\d+\.[0-9a-f]+\.[0-9a-f]+$/);
+    const viaTicket = await fetch(`${baseUrl}${ticket.body.url}`);
+    assert.equal(viaTicket.status, 200, 'a valid ticket admits the isolated window');
+    const markup = await viaTicket.text();
     assert.match(markup, /accounts\/google\/login\/\?process=connect/);
     assert.match(markup, /Connect Google/);
     assert.ok(!markup.includes(UPSTREAM_KEY_GOOD), 'raw upstream keys never appear on the helper page');
+
+    // A ticket for account A must not be replayed for account B's page.
+    const second = listing.body.accounts[1] ?? victim;
+    const cross = await fetch(`${baseUrl}/swarm-connect/${second.id}?t=${ticket.body.url.split('t=')[1]}`);
+    if (second.id !== victim.id) assert.equal(cross.status, 401, 'tickets are bound to one account');
+
+    // Tampered ticket: refused even though shape is right.
+    const raw = ticket.body.url.split('t=')[1];
+    const tampered = raw.slice(0, -1) + (raw.endsWith('0') ? '1' : '0');
+    const bad = await fetch(`${baseUrl}/swarm-connect/${victim.id}?t=${tampered}`);
+    assert.equal(bad.status, 401);
+
+    // Plain browser flow still works with the session cookie.
+    const viaSession = await fetch(`${baseUrl}/swarm-connect/${victim.id}`, { headers: { cookie: sessionCookie } });
+    assert.equal(viaSession.status, 200);
+
     const missing = await fetch(`${baseUrl}/swarm-connect/999999`, { headers: { cookie: sessionCookie } });
     assert.equal(missing.status, 404);
   });

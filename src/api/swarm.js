@@ -15,8 +15,10 @@ import {
   publicIdentity,
 } from '../swarm/store.js';
 import { publicAccount } from '../swarm/swarm.js';
+import { issueHelperToken, verifyHelperToken } from '../swarm/helper-token.js';
 import { renderConnectPage } from '../web/connect-page.js';
 import { isPlainObject } from '../util.js';
+import { sessionCookieName, sessionFromRequest } from '../auth/session.js';
 
 const MASK_THRESHOLD = 12;
 
@@ -60,14 +62,28 @@ export function registerSwarmRoutes(router, context) {
     json(res, 200, { ok: true, ...result });
   }));
 
+  router.get('/api/panel/swarm/accounts/:id/helper-ticket', wrap(async ({ req, res, params }) => {
+    const id = integerParam(params.id);
+    const row = swarmAccountById(db, id);
+    if (row === undefined) throw apiError(404, 'not_found', 'That swarm account does not exist.');
+    const ticket = issueHelperToken(db, id);
+    json(res, 200, { ok: true, url: `/swarm-connect/${id}?t=${ticket.token}`, expiresAt: ticket.expiresAt });
+  }));
+
   router.get('/swarm-connect/:id', async ({ req, res, params }) => {
     try {
-      const session = requireSession(req, db, config);
-      void session;
-      const id = integerParam(params.id);
-      const row = swarmAccountById(db, id);
+      // Dual credential: the operator's dashboard session cookie (browser flow)
+      // OR a short-lived helper ticket carried in the query (the desktop app's
+      // isolated swarm-auth window has no dashboard cookie by design).
+      const requested = integerParam(params.id);
+      const authorised = resolveHelperAuth(req, db, config);
+      if (authorised === null || authorised !== requested) {
+        errorJson(res, 401, 'not_signed_in', 'Sign in to use the connection helper.');
+        return;
+      }
+      const row = swarmAccountById(db, requested);
       if (row === undefined) throw apiError(404, 'not_found', 'That swarm account does not exist.');
-      const identity = identityForAccount(db, id);
+      const identity = identityForAccount(db, requested);
       html(res, 200, renderConnectPage({
         account: {
           label: row.label,
@@ -206,6 +222,28 @@ export function parseIdentityLines(text) {
     });
   }
   return { valid, invalid };
+}
+
+/**
+ * Credentials accepted on the helper page, in priority order:
+ * 1. `?t=` helper ticket (the desktop app's isolated swarm-auth window),
+ * 2. the operator's dashboard session cookie (plain browser flow).
+ * Returns the authorised swarm-account id, or null.
+ */
+function resolveHelperAuth(req, db, config) {
+  const url = new URL(req.url ?? '/', config.publicUrl);
+  const ticket = url.searchParams.get('t');
+  if (ticket !== null) {
+    const fromTicket = verifyHelperToken(db, ticket);
+    if (fromTicket !== null) return fromTicket;
+  }
+  const session = sessionFromRequest(db, req, Date.now(), sessionCookieName(config.cookieSecure));
+  if (session !== null) {
+    // Any signed-in operator may open any helper page in the browser flow.
+    const requestedMatch = /^\/swarm-connect\/(\d+)$/.exec(url.pathname);
+    return requestedMatch === null ? null : Number(requestedMatch[1]);
+  }
+  return null;
 }
 
 function integerParam(value) {

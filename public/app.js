@@ -1912,6 +1912,17 @@ function credentialCopyRow(label, value) {
  * the account carries a Google or Apple sign-in. Everything else about the
  * account is already done; this walks the user through that single consent.
  */
+async function openSwarmHelperWindow(account) {
+  try {
+    // The isolated desktop window has no dashboard cookie by design, so mint
+    // a short-lived single-purpose ticket and carry it in the URL instead.
+    const ticket = await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/helper-ticket`);
+    window.open(ticket.url, '_blank', 'noopener');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 async function openSwarmFinishModal(account) {
   const check = h('button', {
     class: 'btn btn--primary',
@@ -1954,7 +1965,7 @@ async function openSwarmFinishModal(account) {
         class: 'btn btn--primary',
         type: 'button',
         text: t('swarm.finishOpenHelper'),
-        on: { click: () => { window.open(`/swarm-connect/${account.id}`, '_blank', 'noopener'); } },
+        on: { click: () => openSwarmHelperWindow(account) },
       }),
       h('span', { class: 'spacer' }),
       check,
