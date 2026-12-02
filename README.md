@@ -186,11 +186,27 @@ Three ways to grow the fleet:
 
 DeepAI currently serves `/deepai_code` only to accounts that also carry a
 Google or Apple sign-in. Imported and recruited keys are usually social
-already; freshly *generated* accounts land in **Awaiting consent** and move to
-the ready pool after one consent performed with their stored credentials (shown
-from the account's **Credentials** button). Generate at most a few accounts at
-a time, respect DeepAI's terms, and disable the factory (`SWARM_MAINTAIN_READY=0`)
-if you only ever recruit manually.
+already; freshly *generated* accounts land in **Awaiting consent** with their
+real access key already banked, and **Finish setup** walks you through that
+one human step (about a minute). Once the consent lands upstream, the same
+key activates and the account joins the ready pool on its own — the gateway
+re-probes periodically even if you never press the button. Generate at most a
+few accounts at a time, respect DeepAI's terms, and disable the factory
+(`SWARM_MAINTAIN_READY=0`) if you only ever recruit manually.
+
+Operational notes from living with the upstream:
+
+- **Lane churn.** DeepAI retires lane revisions without notice (revision 7
+  worked on 2026-11-25; only revision 8 was accepted on 2026-12-02). Leave
+  `DEEPAI_LANE_VERSION` unset and the gateway detects the accepted revision,
+  persists it in SQLite and retries; a stuck key in "Cooling / refused" is
+  very often a stale lane, not a bad account.
+- **Domain rotation.** The signup filter rejects whole mailbox domains and
+  rotates the rejects. The factory synthesises candidate addresses (no
+  mailbox needed to register), tries domains in order — previously accepted
+  ones first — and remembers winners in the database for next time.
+- **Self-healing.** Accounts parked by an older bug are re-authorized
+  automatically from their stored credentials one per maintenance cycle.
 
 Swarm behaviour at a glance:
 

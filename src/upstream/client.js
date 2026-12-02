@@ -5,6 +5,7 @@ import {
   readEvents, readTextBounded, responsesUsage,
 } from './wire.js';
 import { codeHeaders, noteCheckIn, noteRelay } from './identity.js';
+import { currentLane, detectLane, laneIsManaged } from './lane.js';
 
 const MAX_TOOL_CALLS = 64;
 const MAX_TOOL_ARGUMENT_CHARS = 2_000_000;
@@ -207,8 +208,24 @@ export class UpstreamClient {
       clearTimeout(timer);
 
       if (!response.ok) {
-        const mapped = await errorFor(response, 'DeepAI Code', this.laneVersion);
+        const mapped = await errorFor(response, 'DeepAI Code', currentLane(this.laneVersion));
         handle.release();
+        if (mapped.code === 'LANE_OUTDATED') {
+          // The lane floor moved underneath the fleet: rediscover it once and
+          // continue so the retry loop dials with the adopted revision.
+          if (laneIsManaged()) {
+            await detectLane({
+              fetchImpl: this.fetchImpl,
+              origin: this.origin,
+              apiKey: handle.entry.key,
+              baseFallback: this.laneVersion,
+              logger: this.logger,
+            });
+          }
+          lastError = mapped;
+          excluded.add(handle.entry);
+          continue;
+        }
         if (mapped.code === 'AUTH') {
           pool.cooldown(handle.entry, 10 * 60_000);
           excluded.add(handle.entry);
@@ -264,7 +281,7 @@ export class UpstreamClient {
       'content-type': 'application/json',
       accept: 'text/event-stream',
       'user-agent': USER_AGENT,
-      ...codeHeaders(this.laneVersion),
+      ...codeHeaders(currentLane(this.laneVersion)),
       ...sessionHeaders(sessionId),
       'Api-Key': apiKey,
     };
@@ -443,7 +460,7 @@ export class UpstreamClient {
         headers: {
           accept: 'application/json',
           'user-agent': USER_AGENT,
-          ...codeHeaders(this.laneVersion),
+          ...codeHeaders(currentLane(this.laneVersion)),
           'Api-Key': apiKey,
         },
         signal: AbortSignal.timeout(10_000),
@@ -459,13 +476,25 @@ export class UpstreamClient {
     const seconds = typeof body?.check_in?.seconds === 'number' && body.check_in.seconds > 0
       ? Math.trunc(body.check_in.seconds)
       : 0;
+    if (response.status === 426) {
+      // Cheap heartbeat doubles as the lane sentinel.
+      if (laneIsManaged()) {
+        detectLane({
+          fetchImpl: this.fetchImpl,
+          origin: this.origin,
+          apiKey,
+          baseFallback: this.laneVersion,
+          logger: this.logger,
+        }).catch(() => {});
+      }
+      return { ok: false, reason: 'lane-outdated', seconds };
+    }
     if (response.status === 401 || response.status === 403) {
       const code = typeof body?.error?.code === 'string' ? body.error.code : '';
       if (code === 'machine_required') return { ok: false, reason: 'machine-required', seconds };
       if (code === 'social_login_required') return { ok: false, reason: 'social-login-required', seconds };
       return { ok: false, reason: 'rejected', seconds };
     }
-    if (response.status === 426) return { ok: false, reason: 'lane-outdated', seconds };
     if (response.status === 429) return { ok: false, reason: 'rate-limited', seconds };
     if (!response.ok) return { ok: false, reason: 'http', seconds };
     return { ok: true, seconds };

@@ -52,8 +52,9 @@ export function registerSwarmRoutes(router, context) {
     const body = await readJson(req, 8 * 1024).catch(() => ({}));
     const count = Math.max(1, Math.min(4, Number(isPlainObject(body) ? body.count : 1) || 1));
     const runs = await swarm.generate(count);
-    const ok = runs.filter((run) => run?.ok === true && run.pending !== true).length;
-    const pending = runs.filter((run) => run?.pending === true).length;
+    const ok = runs.filter((run) => run?.ok === true).length;
+    const pending = runs.filter((run) => run?.ok === true
+      && (run.pending === true || run.status === 'social_required')).length;
     json(res, 200, { ok, pending, failed: runs.length - ok - pending, runs });
   }));
 

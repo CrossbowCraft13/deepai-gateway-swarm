@@ -1484,6 +1484,14 @@ function swarmAccountRow(account) {
       on: { click: () => probeSwarmAccount(account) },
     }));
   }
+  if (account.status === 'social_required' && account.has_credentials) {
+    actions.append(h('button', {
+      class: 'btn btn--secondary btn--sm',
+      type: 'button',
+      text: t('swarm.finishSetup'),
+      on: { click: () => openSwarmFinishModal(account) },
+    }));
+  }
   if (account.has_credentials) {
     actions.append(h('button', {
       class: 'btn btn--ghost btn--sm',
@@ -1709,8 +1717,10 @@ function openSwarmGenerateModal() {
       closeModal();
       if ((result.failed ?? 0) > 0) {
         toast(t('toast.swarmGeneratedPartial', { ok: result.ok, pending: result.pending, failed: result.failed }), 'error');
+      } else if ((result.pending ?? 0) > 0) {
+        toast(t('toast.swarmPending', { ok: result.ok, pending: result.pending }));
       } else {
-        toast(t('toast.swarmGenerated', { ok: result.ok, pending: result.pending }));
+        toast(t('toast.swarmGenerated', { ok: result.ok }));
       }
       await reloadSwarm();
     } catch (error) {
@@ -1733,8 +1743,8 @@ async function showSwarmCredentials(account) {
   try {
     const result = await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/credentials`, { method: 'POST', body: {} });
     const rows = h('div', { class: 'stack' },
-      accountRow(t('swarm.credentialsEmail'), result.email),
-      accountRow(t('swarm.credentialsPassword'), result.password),
+      credentialCopyRow(t('swarm.credentialsEmail'), result.email),
+      credentialCopyRow(t('swarm.credentialsPassword'), result.password),
       h('p', { class: 'tiny muted', text: t('swarm.credentialsHint') }),
     );
     openModal(t('swarm.credentialsTitle'), h('div', { class: 'stack' },
@@ -1746,6 +1756,87 @@ async function showSwarmCredentials(account) {
   } catch (error) {
     toast(error.message, 'error');
   }
+}
+
+function credentialCopyRow(label, value) {
+  const code = h('code', { class: 'mono tiny', text: value ?? '—' });
+  return h('div', {},
+    h('div', { class: 'tiny muted', text: label }),
+    h('div', { class: 'snippet mt-2' }, code,
+      h('button', {
+        class: 'snippet__copy',
+        type: 'button',
+        text: t('common.copy'),
+        on: { click: (event) => copy(value ?? '', event.currentTarget, code) },
+      }),
+    ),
+  );
+}
+
+/**
+ * The one window that genuinely needs a human: DeepAI serves Code only after
+ * the account carries a Google or Apple sign-in. Everything else about the
+ * account is already done; this walks the user through that single consent.
+ */
+async function openSwarmFinishModal(account) {
+  let credentials = null;
+  try {
+    credentials = await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/credentials`, { method: 'POST', body: {} });
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  const check = h('button', {
+    class: 'btn btn--primary',
+    type: 'button',
+    text: t('swarm.finishCheck'),
+  });
+  check.addEventListener('click', async () => {
+    check.disabled = true;
+    check.textContent = t('swarm.finishChecking');
+    try {
+      await api(`/api/panel/swarm/accounts/${encodeURIComponent(account.id)}/refresh`, { method: 'POST', body: {} });
+      const fresh = (await api('/api/panel/swarm')).accounts.find((entry) => entry.id === account.id);
+      if (fresh?.status === 'ready') {
+        closeModal();
+        toast(t('toast.swarmReady'));
+        await reloadSwarm();
+        return;
+      }
+      toast(t('swarm.finishStillWaiting'), 'error');
+      check.disabled = false;
+      check.textContent = t('swarm.finishCheck');
+    } catch (error) {
+      toast(error.message, 'error');
+      check.disabled = false;
+      check.textContent = t('swarm.finishCheck');
+    }
+  });
+  openModal(t('swarm.finishTitle'), h('div', { class: 'stack' },
+    h('p', { class: 'muted', text: t('swarm.finishLead') }),
+    h('div', { class: 'note note--info' },
+      h('ol', { class: 'step__list' },
+        h('li', { text: t('swarm.finishStep1') }),
+        h('li', { text: t('swarm.finishStep2') }),
+        h('li', { text: t('swarm.finishStep3') }),
+        h('li', { text: t('swarm.finishStep4') }),
+      ),
+    ),
+    credentialCopyRow(t('swarm.credentialsEmail'), credentials.email),
+    credentialCopyRow(t('swarm.credentialsPassword'), credentials.password),
+    h('div', { class: 'row row--between row--wrap' },
+      h('a', {
+        class: 'btn btn--secondary',
+        href: 'https://deepai.org/login',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: t('swarm.finishOpen'),
+      }),
+      h('span', { class: 'spacer' }),
+      check,
+    ),
+    h('p', { class: 'tiny muted', text: t('swarm.finishAuto') }),
+  ));
 }
 
 

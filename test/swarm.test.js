@@ -28,6 +28,7 @@ const upstreamState = {
   chats: [],
   deadKeys: new Set(),
   spentKeys: new Set(),
+  gatedKeys: new Set(),
   issued: [],
 };
 
@@ -93,7 +94,12 @@ function stubHandler(req, res) {
       return res.end('{}');
     }
     if (path === '/deepai_code/desktop_auth/') {
-      const redirectTarget = `http://127.0.0.1:8787/auth-callback?code=stub-oauth-code-${upstreamState.logins.length}&state=${url.searchParams.get('state')}`;
+      const state = url.searchParams.get('state') ?? '';
+      // Mirrors the live validator: state MUST be hex.
+      if (!/^[0-9a-f]+$/.test(state)) {
+        return json(400, { error: { message: 'Invalid desktop sign-in request.' } });
+      }
+      const redirectTarget = `http://127.0.0.1:8787/auth-callback?code=stub-oauth-code-${upstreamState.logins.length}&state=${state}`;
       res.writeHead(302, { location: redirectTarget });
       return res.end();
     }
@@ -103,24 +109,37 @@ function stubHandler(req, res) {
       const apiKey = `minted-${upstreamState.issued.length + 1}-${'0123456789abcdef'.repeat(2)}`;
       upstreamState.issued.push(apiKey);
       upstreamState.exchanges.push(payload.code);
+      if (upstreamState.gatedOnMint === true) upstreamState.gatedKeys.add(apiKey);
       return json(200, { api_key: apiKey, username: `fresh-user-${upstreamState.issued.length}`, is_pro: false });
     }
 
     // ---- code lanes ---------------------------------------------------------
+    // Mirrors live behaviour (2026-12): only lane 8 is accepted; older
+    // revisions earn 426 so the gateway's lane auto-detection gets exercised.
+    const LANES_ACCEPTED = new Set(['8']);
     if (path === '/deepai_code/models') {
       const key = req.headers['api-key'] ?? '';
       if (!isKnownKey(key)) return json(401, { error: { code: 'auth_required', message: 'sign in' } });
+      if (!LANES_ACCEPTED.has(String(req.headers['x-deepai-code-theos']))) {
+        return json(426, { error: { code: 'lane_version_unsupported', message: 'update the app' } });
+      }
       return json(200, { models: [
         { id: 'stub-chat', name: 'Stub Chat', premier: false, contextWindow: 8192, maxTokens: 1024, api: 'openai-completions' },
       ] });
     }
     if (path === '/deepai_code/theos') {
       const key = req.headers['api-key'] ?? '';
+      if (!LANES_ACCEPTED.has(String(req.headers['x-deepai-code-theos']))) {
+        return json(426, { error: { code: 'lane_version_unsupported', message: 'update the app' } });
+      }
       if (!isKnownKey(key)) {
         return json(401, { error: { code: 'auth_required', message: 'unknown key' } });
       }
       if (upstreamState.deadKeys.has(key)) {
         return json(401, { error: { code: 'auth_required', message: 'gone' } });
+      }
+      if (upstreamState.gatedKeys.has(key)) {
+        return json(403, { error: { code: 'social_login_required', message: 'social only' } });
       }
       if (upstreamState.spentKeys.has(key)) {
         return json(200, { error: { code: 'theos_exhausted', message: 'come back tomorrow' } });
@@ -201,7 +220,7 @@ describe('swarm', () => {
         HOST: '127.0.0.1',
         PUBLIC_URL: baseUrl,
         DATABASE: dbFile,
-        LOG_LEVEL: 'error',
+        LOG_LEVEL: process.env.TEST_DEBUG ? 'info' : 'error',
         LOG_REQUESTS: 'false',
         DEEPAI_ORIGIN: `http://127.0.0.1:${stubPort}`,
         SWARM_MAIL_BASE: `http://127.0.0.1:${stubPort}/mail`,
@@ -313,25 +332,38 @@ describe('swarm', () => {
     assert.equal(generated.email.endsWith('@swarmtest.invalid'), true);
   });
 
-  test('generated accounts that hit the social gate are parked with credentials', async () => {
-    // Pretend the next minted key is Code-gated until a social consent lands.
-    const upstreamUrl = `http://127.0.0.1:${stubPort}`;
-    const beforeIssued = upstreamState.issued.length;
+  test('generated accounts that hit the social gate bank a real key and promote after consent', async () => {
+    // From here on, freshly minted keys behave like email-only DeepAI
+    // accounts: minted fine, but /deepai_code is gated until one social
+    // consent lands upstream.
+    upstreamState.gatedOnMint = true;
 
     const result = await http('POST', '/api/panel/swarm/generate', {
       cookie: sessionCookie,
       body: { count: 1 },
     });
-    void upstreamUrl;
     assert.equal(result.status, 200);
-    const minted = upstreamState.issued[beforeIssued];
-    if (minted !== undefined) {
-      upstreamState.deadKeys.add(minted); // makes the post-mint probe refuse 401
-    }
+    assert.equal(result.body.ok, 1);
+    assert.equal(result.body.pending, 1);
+    const minted = upstreamState.issued.at(-1);
+    assert.ok(minted);
+
     const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
-    const generated = listing.body.accounts.filter((entry) => entry.source === 'generated');
-    assert.ok(generated.length >= 1);
-    assert.ok(generated.every((entry) => entry.has_credentials === true));
+    const gated = listing.body.accounts.find((entry) => entry.email === result.body.runs?.[0]?.email)
+      ?? listing.body.accounts.find((entry) => entry.source === 'generated' && entry.status === 'social_required');
+    assert.ok(gated, 'the gated account is listed');
+    assert.equal(gated.has_credentials, true);
+    assert.ok(gated.api_key_masked !== 'pending-consent', 'the real key is banked, not a placeholder');
+
+    // The user completes the consent; the very next probe promotes the
+    // account into the ready pool with the SAME key.
+    upstreamState.gatedKeys.delete(minted);
+    upstreamState.gatedOnMint = false;
+    const check = await http('POST', `/api/panel/swarm/accounts/${gated.id}/refresh`, { cookie: sessionCookie, body: {} });
+    assert.equal(check.status, 200);
+    const after = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
+    const promoted = after.body.accounts.find((entry) => entry.id === gated.id);
+    assert.equal(promoted.status, 'ready');
   });
 
   test('exhausted accounts wake up when their allowance resets', async () => {

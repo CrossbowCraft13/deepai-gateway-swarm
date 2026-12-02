@@ -12,6 +12,7 @@ import { errorJson, html, json, securityHeaders, text } from './http/respond.js'
 import { loadAssets, serveAsset } from './http/static.js';
 import { ConcurrencyGate, RateLimiter } from './http/limiter.js';
 import { installIdentity } from './upstream/identity.js';
+import { initLane, restoreLane } from './upstream/lane.js';
 import { createTransport } from './upstream/transport.js';
 import { Catalog, publicModel } from './upstream/catalog.js';
 import { newestUpstreamKey } from './upstream/account.js';
@@ -47,6 +48,12 @@ try {
 const logger = createLogger(config.logLevel);
 const db = openDatabase(config.database);
 installIdentity(db, config.upstream.machineId);
+initLane({
+  fallback: config.upstream.laneVersion,
+  locked: !config.upstream.laneManaged,
+  saver: (lane) => setMeta(db, 'swarm_lane', lane),
+});
+restoreLane(getMeta(db, 'swarm_lane'));
 
 const assets = loadAssets(ROOT);
 const indexTemplate = versionAssets(readFileSync(resolve(ROOT, 'public', 'index.html'), 'utf8'), assets.version);

@@ -95,6 +95,8 @@ export function loadConfig(env = process.env) {
       laneVersion: /^\d{1,3}$/.test(String(env.DEEPAI_LANE_VERSION ?? '').trim())
         ? String(env.DEEPAI_LANE_VERSION).trim()
         : '7',
+      // Auto lane management yields to an explicit DEEPAI_LANE_VERSION.
+      laneManaged: String(env.DEEPAI_LANE_VERSION ?? '').trim() === '',
       machineId: String(env.DEEPAI_MACHINE_ID ?? '').trim(),
       proxy: String(env.OUTBOUND_PROXY ?? '').trim(),
       timeoutMs: integerSetting(env, 'DEEPAI_TIMEOUT_MS', 180_000, 5_000, 600_000),

@@ -16,8 +16,16 @@ import {
   swarmSummaryCounts,
   touchSwarmUsage,
 } from './store.js';
-import { generateAccount, MailboxProvider, makeHandle, makeMailboxProvider, makePassword } from './factory.js';
+import {
+  authorizeAccount,
+  FALLBACK_DOMAINS,
+  makeHandle,
+  makeMailboxProvider,
+  makePassword,
+  registerAccount,
+} from './factory.js';
 import { readAllowance } from '../upstream/account.js';
+import { getMeta, setMeta, stmt } from '../db.js';
 
 const PARALLEL_PROBES = 3;
 
@@ -127,6 +135,7 @@ export class Swarm {
   /** Probes due accounts, promotes exhausted ones whose allowance reset, syncs the pool. */
   async cycle(now = Date.now()) {
     if (!this.enabled || this.stopping) return;
+    await this.healPendingAccounts();
     const due = this.dueAccounts(now);
     if (due.length > 0) {
       await forEachParallel(due, PARALLEL_PROBES, async (row) => {
@@ -134,6 +143,40 @@ export class Swarm {
       });
     }
     this.syncPool();
+  }
+
+  /**
+   * Older rows parked with a placeholder key before the hex-state fix are
+   * fully recoverable: their credentials were stored, only the mint failed.
+   * Re-authorizes one per cycle so they graduate into real pooled keys.
+   */
+  async healPendingAccounts() {
+    const rows = swarmAccountList(this.db)
+      .filter((row) => String(row.api_key ?? '').startsWith('pending:')
+        && row.password
+        && row.email
+        && (row.status === 'social_required' || row.status === 'cooling' || row.status === 'dead'));
+    if (rows.length === 0) return;
+    const row = rows[0];
+    try {
+      const authorized = await authorizeAccount({
+        fetchImpl: this.fetchImpl,
+        origin: this.config.upstream.origin,
+        webOrigin: this.config.swarm.identityOrigin,
+        email: row.email,
+        password: row.password,
+      });
+      stmt(this.db, 'UPDATE swarm_accounts SET api_key = ?, label = COALESCE(NULLIF(label, \'\'), ?), error_code = NULL WHERE id = ?')
+        .run(authorized.apiKey, authorized.username, row.id);
+      const healed = swarmAccountById(this.db, row.id);
+      await this.probeFresh(healed);
+      recordSwarmRun(this.db, 'generate', 'ok', `recovered ${row.email} with a real key`, Number(row.id));
+      this.logger?.info(`swarm: recovered pending account ${row.email}`);
+    } catch (error) {
+      if (row.status !== 'social_required') {
+        markSwarmStatus(this.db, row.id, 'dead', String(error?.message ?? error).slice(0, 120));
+      }
+    }
   }
 
   dueAccounts(now = Date.now()) {
@@ -148,9 +191,9 @@ export class Swarm {
         return true;
       }
       if (row.checked_at === null) return true;
-      const age = now - Number(row.checked_at);
-      if (row.status === 'social_required') return age > 6 * 3_600_000;
-      return age >= cadenceMs;
+      // Waiting-for-consent accounts are probed on the ordinary cadence too:
+      // the moment the consent lands upstream, they promote themselves.
+      return now - Number(row.checked_at) >= cadenceMs;
     }).slice(0, 12);
   }
 
@@ -324,79 +367,201 @@ export class Swarm {
     return this.mailboxes;
   }
 
+  /** Domains the signup filter accepted before, newest first. */
+  rememberedGoodDomains() {
+    try {
+      const raw = getMeta(this.db, 'swarm_good_domains');
+      const list = raw === undefined ? [] : JSON.parse(raw);
+      return Array.isArray(list) ? list.filter((d) => typeof d === 'string' && d !== '') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  rememberGoodDomain(domain) {
+    if (typeof domain !== 'string' || domain === '') return;
+    const next = [domain, ...this.rememberedGoodDomains().filter((d) => d !== domain)].slice(0, 8);
+    try {
+      setMeta(this.db, 'swarm_good_domains', JSON.stringify(next));
+    } catch {
+    }
+  }
+
+  /** Ordered registration-domain candidates: proven winners, provider lists, known fall-backs. */
+  async registrationDomains() {
+    const candidates = [
+      ...this.rememberedGoodDomains(),
+      ...(await this.mailbox().listDomains().catch(() => [])),
+      ...FALLBACK_DOMAINS,
+    ];
+    const seen = new Set();
+    const ordered = [];
+    for (const domain of candidates) {
+      const clean = String(domain ?? '').trim().toLowerCase();
+      if (clean === '' || seen.has(clean)) continue;
+      seen.add(clean);
+      ordered.push(clean);
+    }
+    return ordered.slice(0, 12);
+  }
+
+  localPart(handle) {
+    return String(handle).replace(/[^a-z0-9]/gi, '') + String(Math.floor(Math.random() * 9000) + 1000);
+  }
+
   async generateOnce() {
     const count = swarmAccountCount(this.db);
     if (count >= this.config.swarm.maxAccounts) {
       recordSwarmRun(this.db, 'generate', 'failed', 'account limit reached');
       return { ok: false, error: 'account limit reached' };
     }
-    const handle = makeHandle();
-    const mailbox = await this.mailbox().createMailbox(handle);
+    const origin = this.config.upstream.origin;
+    const webOrigin = this.config.swarm.identityOrigin;
     const password = makePassword();
-    let minted;
+    const domains = await this.registrationDomains();
+    if (domains.length === 0) {
+      recordSwarmRun(this.db, 'generate', 'failed', 'no candidate mailbox domains available');
+      return { ok: false, error: 'no candidate mailbox domains available' };
+    }
+
+    // Stage A: register. The signup filter rejects whole domains, so rotate
+    // candidates until one passes; a success here IS the account.
+    let registered = null;
+    let lastError = null;
+    const attempted = [];
+    for (const domain of domains) {
+      const email = `${this.localPart(makeHandle())}@${domain}`;
+      attempted.push(email);
+      try {
+        const result = await registerAccount({
+          fetchImpl: this.fetchImpl,
+          origin,
+          webOrigin,
+          email,
+          password,
+        });
+        registered = { email, ...result };
+        this.rememberGoodDomain(domain);
+        break;
+      } catch (error) {
+        lastError = error;
+        if (error?.code !== 'mailbox_rejected') throw error;
+        // Filter rotated: give the endpoint a beat before the next candidate.
+        await new Promise((pause) => setTimeout(pause, 1_200 + Math.floor(Math.random() * 1_200)));
+      }
+    }
+    if (registered === null) {
+      recordSwarmRun(this.db, 'generate', 'failed', 'every candidate domain was refused by the signup filter');
+      return { ok: false, error: 'every candidate domain was refused by the signup filter', tried: attempted };
+    }
+
+    // Reserve the inbox best-effort; deliverability is not required to operate
+    // the account but keeps password-reset mail reachable.
+    void this.mailbox().reserve(registered.email).catch(() => {});
+
+    // Stage B: authorise. From here on the account exists with durable
+    // credentials, so any failure still leaves a tracked row behind.
     try {
-      minted = await generateAccount({
+      const authorized = await authorizeAccount({
         fetchImpl: this.fetchImpl,
-        origin: this.config.upstream.origin,
-        webOrigin: this.config.swarm.identityOrigin,
-        email: mailbox.address,
+        origin,
+        webOrigin,
+        email: registered.email,
         password,
       });
-    } catch (error) {
-      if (error?.code === 'social_pending' && typeof error.registrationKey === 'string') {
-        // The account exists with durable credentials; park it until its one
-        // social consent unlocks DeepAI Code.
-        const parked = this.parkGenerated({
-          email: mailbox.address,
-          password,
-          registrationKey: error.registrationKey,
-          handle,
-        });
-        recordSwarmRun(this.db, 'generate', 'partial', 'created; awaits social consent', parked?.id ?? null);
-        return { ok: true, pending: true, accountId: parked?.id ?? null, error: error.message };
-      }
-      throw error;
-    }
-    const existing = swarmAccountByEmail(this.db, mailbox.address);
-    if (existing !== undefined) {
-      recordSwarmRun(this.db, 'generate', 'failed', 'duplicate mailbox', existing.id);
-      return { ok: false, error: 'duplicate mailbox', accountId: existing.id };
-    }
-    const row = addSwarmAccount(this.db, {
-      apiKey: minted.apiKey,
-      source: 'generated',
-      label: minted.username || handle,
-      email: mailbox.address,
-      password,
-    });
-    const probe = await readAllowance(this.fetchImpl, this.config.upstream, minted.apiKey);
-    const verdict = classifyAllowance(probe);
-    if (verdict.status === 'ready') {
-      markSwarmChecked(this.db, row.id, {
-        status: 'ready',
-        errorCode: null,
-        balance: probe.allowance?.balance ?? null,
-        granted: probe.allowance?.granted ?? null,
-        refreshAt: probe.allowance?.refreshAt ?? null,
+      const row = this.fileGeneratedAccount({
+        apiKey: authorized.apiKey,
+        label: authorized.username,
+        email: registered.email,
+        password,
       });
-    } else {
-      markSwarmStatus(this.db, row.id, verdict.status === 'cooling' ? 'checking' : verdict.status, verdict.errorCode);
+      const fresh = await this.probeFresh(row);
+      recordSwarmRun(this.db, 'generate', 'ok', `registered ${registered.email}`, Number(fresh.id));
+      this.syncPool();
+      return {
+        ok: true,
+        pending: fresh.status === 'social_required',
+        accountId: Number(fresh.id),
+        email: registered.email,
+        status: fresh.status,
+      };
+    } catch (error) {
+      const socialGate = error?.code === 'social_pending' || /did not redirect/.test(error?.message ?? '');
+      const row = this.parkGenerated({
+        email: registered.email,
+        password,
+        registrationKey: registered.registrationKey,
+        reason: socialGate ? 'social_login_required' : String(error?.message ?? error).slice(0, 120),
+        status: socialGate ? 'social_required' : 'cooling',
+      });
+      if (socialGate) {
+        recordSwarmRun(this.db, 'generate', 'partial', `created ${registered.email}; awaits the one-time consent`, row?.id ?? null);
+        return {
+          ok: true,
+          pending: true,
+          accountId: row?.id ?? null,
+          email: registered.email,
+          error: error.message,
+        };
+      }
+      recordSwarmRun(this.db, 'generate', 'failed', `created ${registered.email} but sign-in failed: ${String(error?.message ?? error).slice(0, 120)}`, row?.id ?? null);
+      return { ok: false, accountId: row?.id ?? null, email: registered.email, error: error.message };
     }
-    recordSwarmRun(this.db, 'generate', 'ok', 'generated', row.id);
-    this.syncPool();
-    return { ok: true, accountId: Number(row.id) };
   }
 
-  parkGenerated({ email, password, registrationKey, handle }) {
-    if (swarmAccountByEmail(this.db, email) !== undefined) return null;
+  /**
+   * Stores a generated account and immediately probes it so its status is
+   * truthful from birth: ready (pooled at once) or awaiting the one-time
+   * social consent (its real key is already banked and activates on its own
+   * once the consent lands upstream).
+   */
+  fileGeneratedAccount({ apiKey, label, email, password }) {
+    let row = swarmAccountByEmail(this.db, email);
+    if (row === undefined) {
+      row = addSwarmAccount(this.db, {
+        apiKey,
+        source: 'generated',
+        label: label || email,
+        email,
+        password,
+      });
+    }
+    return swarmAccountById(this.db, row.id);
+  }
+
+  async probeFresh(row) {
+    const result = await readAllowance(this.fetchImpl, this.config.upstream, row.api_key).catch((error) => ({
+      ok: false,
+      code: 'unreachable',
+      error: String(error?.message ?? error),
+    }));
+    const verdict = classifyAllowance(result);
+    if (verdict.status === 'ready') {
+      return markSwarmChecked(this.db, row.id, {
+        status: 'ready',
+        errorCode: null,
+        balance: result.allowance?.balance ?? null,
+        granted: result.allowance?.granted ?? null,
+        refreshAt: result.allowance?.refreshAt ?? null,
+      });
+    }
+    if (verdict.status === 'cooling') {
+      return markSwarmCooldown(this.db, row.id, Date.now() + 15 * 60_000);
+    }
+    return markSwarmStatus(this.db, row.id, verdict.status, verdict.errorCode);
+  }
+
+  parkGenerated({ email, password, registrationKey, reason, status = 'social_required' }) {
+    const existing = swarmAccountByEmail(this.db, email);
+    if (existing !== undefined) return existing;
     const row = addSwarmAccount(this.db, {
       apiKey: `pending:${registrationKey}:${Date.now()}`,
       source: 'generated',
-      label: handle,
+      label: email.split('@')[0] ?? email,
       email,
       password,
     });
-    markSwarmStatus(this.db, row.id, 'social_required', 'social_login_required');
+    markSwarmStatus(this.db, row.id, status, reason);
     return swarmAccountById(this.db, row.id);
   }
 

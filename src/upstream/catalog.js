@@ -1,5 +1,6 @@
 import { DEFAULT_ORIGIN, USER_AGENT, UpstreamError, errorFor, readTextBounded } from './wire.js';
 import { codeHeaders } from './identity.js';
+import { currentLane } from './lane.js';
 
 const REFRESH_MIN_MS = 10 * 60_000;
 const REFRESH_MAX_MS = 20 * 60_000;
@@ -178,7 +179,7 @@ export class Catalog {
         headers: {
           Accept: 'application/json',
           'User-Agent': USER_AGENT,
-          ...codeHeaders(this.laneVersion),
+          ...codeHeaders(currentLane(this.laneVersion)),
           'Api-Key': apiKey,
         },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -188,7 +189,7 @@ export class Catalog {
       throw new UpstreamError(`DeepAI catalog request failed: ${error?.message ?? error}`, 'TRANSPORT');
     }
     if (!response.ok) {
-      const mapped = await errorFor(response, 'DeepAI catalog', this.laneVersion);
+      const mapped = await errorFor(response, 'DeepAI catalog', currentLane(this.laneVersion));
       if (mapped.status === 401 || mapped.status === 403) {
         throw new CatalogUnavailable('DeepAI refused the upstream key for the catalog.', 'key_refused');
       }

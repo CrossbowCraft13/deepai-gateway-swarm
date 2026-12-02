@@ -39,15 +39,22 @@ export function pkcePair() {
 }
 
 const BASE62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const HEX = '0123456789abcdef';
 
-function randomString(length) {
+function randomString(length, alphabet = BASE62) {
   let out = '';
-  for (let i = 0; i < length; i += 1) out += BASE62[Math.floor(Math.random() * BASE62.length)];
+  for (let i = 0; i < length; i += 1) out += alphabet[Math.floor(Math.random() * alphabet.length)];
   return out;
 }
 
 const DISPOSABLE_HINT = 'please use your own email address';
 const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+
+/** Domains the DeepAI signup filter has historically accepted (rotates over time). */
+export const FALLBACK_DOMAINS = Object.freeze([
+  'duck.com', 'inboxkitten.com', 'ripelane.com', '1secmail.com', 'esiix.com',
+  'wwjmp.com', 'xojxe.com', 'yoggm.com',
+]);
 
 function describeUpstreamError(status, text) {
   const error = new Error(`DeepAI answered HTTP ${status}: ${String(text ?? '').slice(0, 200)}`);
@@ -144,6 +151,40 @@ export class MailboxProvider {
     }
     return { address, password, token: tokenResponse.token };
   }
+
+  /** Domain candidates for registration, most promising first. */
+  async listDomains() {
+    if (this.preferredDomain !== '') return [this.preferredDomain];
+    try {
+      const payload = await this.request('/domains');
+      const members = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.['hydra:member'])
+          ? payload['hydra:member']
+          : Array.isArray(payload?.member)
+            ? payload.member
+            : [];
+      const ordered = [
+        ...members.filter((entry) => entry?.isActive !== false),
+        ...members.filter((entry) => entry?.isActive === false),
+      ];
+      return ordered.map((entry) => entry?.domain).filter((domain) => typeof domain === 'string' && domain !== '');
+    } catch {
+      return [];
+    }
+  }
+
+  /** Best-effort reservation of an exact address already used for registration. */
+  async reserve(address) {
+    try {
+      const password = makePassword();
+      await this.request('/accounts', { method: 'POST', body: { address, password } });
+      const tokenResponse = await this.request('/token', { method: 'POST', body: { address, password } });
+      return typeof tokenResponse?.token === 'string' ? address : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 /**
@@ -200,6 +241,38 @@ export class TempMailProvider {
       : `${name}@${domain}`;
     return { address, password: null, token: null };
   }
+
+  /** Best-effort reservation of an exact address already used for registration. */
+  async reserve(address) {
+    const at = address.lastIndexOf('@');
+    if (at <= 0) return null;
+    const name = address.slice(0, at);
+    const domain = address.slice(at + 1);
+    try {
+      const created = await this.request('/api/v3/email/new', { method: 'POST', body: { name, domain } });
+      return typeof created?.email === 'string' && created.email !== '' ? created.email : address;
+    } catch {
+      // Registration already succeeded; losing the inbox only costs future
+      // password-reset mail, never the account itself.
+      return null;
+    }
+  }
+
+  /** Domain candidates for registration, most promising first. */
+  async listDomains() {
+    if (this.preferredDomain !== '') return [this.preferredDomain];
+    try {
+      const payload = await this.request('/api/v3/domains');
+      const domains = Array.isArray(payload?.domains) ? payload.domains : [];
+      const ordered = [
+        ...domains.filter((entry) => entry?.type === 'public' && entry?.isActive !== false),
+        ...domains.filter((entry) => entry?.type !== 'public' || entry?.isActive === false),
+      ];
+      return ordered.map((entry) => entry?.name).filter((name) => typeof name === 'string' && name !== '');
+    } catch {
+      return [];
+    }
+  }
 }
 
 export function makeMailboxProvider({ kind, ...rest }) {
@@ -209,36 +282,21 @@ export function makeMailboxProvider({ kind, ...rest }) {
 
 /**
  * Registers a DeepAI account through the same endpoints the deepai.org
- * sign-up dialog calls, then signs in and completes a desktop_code
- * sign-in (PKCE) to mint a Code API key.
+ * sign-up dialog calls. Deliberately does NOT touch a mailbox provider:
+ * registration delivers nothing we must read, so candidates are synthesised
+ * from any domain the signup filter accepts. Throws `mailbox_rejected`
+ * (error.code) when the filter refuses the domain so callers can rotate.
  *
  * Live-verified wire shape (2026-11):
  *   POST /daily-time-sync/registration/  {email, username, password1, password2} -> {key}
- *   POST /daily-time-sync/login/         {username, password} -> sessionid cookie
- *   GET  /deepai_code/desktop_auth/?state&port&code_challenge&code_challenge_method=S256 -> 302 ?code=
- *   POST /deepai_code/desktop_auth/exchange/ {code, code_verifier} -> {api_key, username, is_pro}
- *
- * Note: DeepAI currently serves /deepai_code only to accounts that also carry a
- * Google or Apple sign-in (social_login_required). Freshly generated accounts
- * therefore enrol as `social_required` until that one consent is given with the
- * stored credentials; keys imported or recruited from social sessions are
- * usable immediately.
  */
-export async function generateAccount({
-  fetchImpl,
-  origin,
-  webOrigin,
-  email,
-  password,
-  laneVersion = '7',
-}) {
+export async function registerAccount({ fetchImpl, origin, webOrigin, email, password }) {
   const site = webOrigin ?? 'https://deepai.org';
   const headers = {
     'user-agent': BROWSER_UA,
     origin: site,
     referer: `${site}/`,
   };
-
   const registrationForm = new URLSearchParams({
     email,
     username: email,
@@ -268,7 +326,17 @@ export async function generateAccount({
     || typeof registrationPayload.key !== 'string' || registrationPayload.key === '') {
     throw new Error('registration did not return an account key');
   }
+  return { registrationKey: registrationPayload.key };
+}
 
+/** Logs a freshly registered (or existing) account in and returns the session cookie string. */
+export async function loginAccount({ fetchImpl, origin, webOrigin, email, password }) {
+  const site = webOrigin ?? 'https://deepai.org';
+  const headers = {
+    'user-agent': BROWSER_UA,
+    origin: site,
+    referer: `${site}/`,
+  };
   const jar = new Map();
   const loginForm = new URLSearchParams({ username: email, password });
   const login = await fetchImpl(`${origin}/daily-time-sync/login/`, {
@@ -285,34 +353,55 @@ export async function generateAccount({
   if (!/(^|;\s*)sessionid=/i.test(`; ${cookies}`)) {
     throw new Error('sign-in did not establish a session');
   }
+  return cookies;
+}
 
-  let minted;
-  try {
-    minted = await mintCodeKey({ fetchImpl, origin, cookies, laneVersion });
-  } catch (error) {
-    // The account itself exists and its credentials are durable; only the
-    // desktop_code handshake failed. Surface a typed condition so the caller
-    // can still keep the recruit in the social_required holding pen.
-    if (/did not redirect/.test(error?.message ?? '')) {
-      const socialNeeded = new Error('the account needs a social (Google or Apple) consent before DeepAI Code is served');
-      socialNeeded.code = 'social_pending';
-      socialNeeded.registrationKey = registrationPayload.key;
-      throw socialNeeded;
-    }
-    throw error;
-  }
+/**
+ * Signs the account in and completes the desktop_code sign-in (PKCE) to mint
+ * its Code API key. Works for email-only accounts too: DeepAI mints the key
+ * and gates only the /deepai_code lanes behind the one-time Google/Apple
+ * consent, so the minted key activates the moment that consent is done.
+ */
+export async function authorizeAccount({ fetchImpl, origin, webOrigin, email, password, laneVersion = '7' }) {
+  const cookies = await loginAccount({ fetchImpl, origin, webOrigin, email, password });
+  const minted = await mintCodeKey({ fetchImpl, origin, cookies, laneVersion });
   return {
     apiKey: minted.apiKey,
     username: minted.username || email,
     isPro: minted.isPro === true,
-    registrationKey: registrationPayload.key,
   };
 }
 
-/** Completes a desktop_code sign-in for an existing authenticated session cookie string. */
+/** Composite kept for compatibility: register + authorize in one shot. */
+export async function generateAccount({
+  fetchImpl,
+  origin,
+  webOrigin,
+  email,
+  password,
+  laneVersion = '7',
+}) {
+  const registered = await registerAccount({ fetchImpl, origin, webOrigin, email, password });
+  try {
+    const authorized = await authorizeAccount({ fetchImpl, origin, webOrigin, email, password, laneVersion });
+    return { ...authorized, registrationKey: registered.registrationKey };
+  } catch (error) {
+    if (/did not redirect/.test(error?.message ?? '')) {
+      const socialNeeded = new Error('the account needs a social (Google or Apple) consent before DeepAI Code is served');
+      socialNeeded.code = 'social_pending';
+      socialNeeded.registrationKey = registered.registrationKey;
+      throw socialNeeded;
+    }
+    throw error;
+  }
+}
+
+/** Completes a desktop_code sign-in for an existing authenticated session cookie string.
+ * The upstream validates the state as HEX ONLY — base62 states get
+ * "Invalid desktop sign-in request." (verified live 2026-12). */
 export async function mintCodeKey({ fetchImpl, origin, cookies, laneVersion = '7' }) {
   const { verifier, challenge } = pkcePair();
-  const state = randomString(40);
+  const state = randomString(40, HEX);
   const desktopAuth = `${origin}/deepai_code/desktop_auth/?state=${encodeURIComponent(state)}`
     + '&port=8787'
     + `&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;

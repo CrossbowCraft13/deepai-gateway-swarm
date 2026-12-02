@@ -1,6 +1,7 @@
 import { stmt } from '../db.js';
 import { codeHeaders, noteCheckIn } from './identity.js';
 import { readTextBounded } from './wire.js';
+import { currentLane, detectLane, laneIsManaged } from './lane.js';
 
 export function saveUpstreamAccount(db, userId, account) {
   const now = Date.now();
@@ -42,11 +43,12 @@ export function allowanceFromPayload(payload) {
   };
 }
 
-export async function readAllowance(fetchImpl, upstream, apiKey) {
+export async function readAllowance(fetchImpl, upstream, apiKey, { retried = false } = {}) {
+  const lane = currentLane(upstream.laneVersion);
   let response;
   try {
     response = await fetchImpl(`${upstream.origin}/deepai_code/theos`, {
-      headers: codeHeaders(upstream.laneVersion, { 'Api-Key': apiKey }),
+      headers: codeHeaders(lane, { 'Api-Key': apiKey }),
       redirect: 'error',
       signal: AbortSignal.timeout(8_000),
     });
@@ -62,6 +64,13 @@ export async function readAllowance(fetchImpl, upstream, apiKey) {
   }
   noteCheckIn(payload);
   if (response.status === 426) {
+    // The lane floor moved underneath us: rediscover it and retry once.
+    if (laneIsManaged() && !retried) {
+      await detectLane({ fetchImpl, origin: upstream.origin, apiKey, baseFallback: upstream.laneVersion });
+      if (currentLane(upstream.laneVersion) !== lane) {
+        return readAllowance(fetchImpl, upstream, apiKey, { retried: true });
+      }
+    }
     return { ok: false, code: 'lane-outdated', error: 'the lane revision is retired' };
   }
   if (response.status === 401 || response.status === 403) {

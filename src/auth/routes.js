@@ -11,6 +11,7 @@ import { requestCookie } from '../http/cookie.js';
 import { isCrossOrigin } from '../http/origin.js';
 import { RateLimiter } from '../http/limiter.js';
 import { codeHeaders, noteCheckIn } from '../upstream/identity.js';
+import { currentLane } from '../upstream/lane.js';
 import { readTextBounded } from '../upstream/wire.js';
 import { allowanceFromPayload, saveUpstreamAccount } from '../upstream/account.js';
 
@@ -345,7 +346,7 @@ function failedBeforeSending(cause) {
 async function socialLoginStatus(fetchImpl, config, apiKey) {
   try {
     const response = await fetchImpl(`${config.upstream.origin}/deepai_code/theos`, {
-      headers: codeHeaders(config.upstream.laneVersion, { 'Api-Key': apiKey }),
+      headers: codeHeaders(currentLane(config.upstream.laneVersion), { 'Api-Key': apiKey }),
       redirect: 'error',
       signal: AbortSignal.timeout(8_000),
     });
