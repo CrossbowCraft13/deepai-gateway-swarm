@@ -10,3 +10,4 @@ data/
 .DS_Store
 package-lock.json
 coverage/
+dist/

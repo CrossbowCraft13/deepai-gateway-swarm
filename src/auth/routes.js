@@ -148,7 +148,7 @@ export function registerAuthRoutes(router, context) {
       issue: socialStatus.status === 'unavailable' ? 'unreachable' : null,
     });
     const session = createSession(db, user.id, config.auth.sessionTtlMs);
-    onSignIn({ user, apiKey: exchange.apiKey });
+    onSignIn({ user, apiKey: exchange.apiKey, session });
     return { ok: true, user, session };
   };
 

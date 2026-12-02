@@ -1054,12 +1054,13 @@ function keyLimitCell(key) {
 
 function connectionCommands(data) {
   const base = String(data.server?.base_url || location.origin).replace(/\/$/, '');
+  const apiBase = base.endsWith('/v1') ? base : `${base}/v1`;
   const model = data.models?.[0]?.model ?? state.models?.models?.[0]?.id ?? 'deepseek-v4.1-flash';
   const openai = [
-    `export DEEPAI_GATEWAY_URL="${base}"`,
+    `export DEEPAI_GATEWAY_URL="${apiBase}"`,
     'export DEEPAI_GATEWAY_KEY="sk-..."',
     '',
-    'curl "$DEEPAI_GATEWAY_URL/v1/chat/completions" \\',
+    'curl "$DEEPAI_GATEWAY_URL/chat/completions" \\',
     '  -H "Authorization: Bearer $DEEPAI_GATEWAY_KEY" \\',
     '  -H "Content-Type: application/json" \\',
     `  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}],"stream":false}'`,

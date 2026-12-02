@@ -4,17 +4,51 @@
   "private": true,
   "type": "module",
   "description": "Lean OpenAI- and Anthropic-compatible gateway for DeepAI Code, with a self-hosted dashboard",
-  "main": "src/server.js",
+  "author": "Lavabyte",
+  "desktopName": "deepai-gateway",
+  "main": "electron/main.cjs",
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --env-file-if-exists=.env --watch src/server.js",
+    "desktop": "electron .",
+    "build:appimage": "electron-builder --linux AppImage",
     "test": "node --test test/"
   },
   "dependencies": {
     "undici": "^7.16.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "afterPack": "electron/after-pack.cjs",
+    "appId": "org.lavabyte.deepai-gateway",
+    "productName": "DeepAI Gateway",
+    "asar": true,
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "public/**/*",
+      "package.json",
+      "!**/*.map",
+      "!**/test/**"
+    ],
+    "linux": {
+      "category": "Network",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "public/icon.png",
+      "artifactName": "DeepAI-Gateway-${version}-${arch}.${ext}",
+      "syncDesktopName": true
+    }
+  }
 }

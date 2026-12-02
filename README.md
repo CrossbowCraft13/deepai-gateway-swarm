@@ -44,6 +44,43 @@ DeepAI invoice.
   for an operator-owned key pool, but the normal setup is to sign in once.
 - TLS in production. The API keys travel in HTTP headers.
 
+## Linux desktop app
+
+The desktop fork packages the same dashboard and gateway in an Electron window;
+it does not reimplement or change the web interface. The AppImage includes its
+own Chromium/Electron runtime and starts the gateway on a loopback-only,
+randomly selected port. Sign-in data and the SQLite database are stored under
+Electron's per-user application data directory (`~/.config/deepai-gateway/` on
+Linux); they are not written beside the AppImage.
+
+Build the Linux x64 AppImage from this repository with Node.js 24 or newer:
+
+```bash
+npm install
+npm run build:appimage
+```
+
+The result is `dist/DeepAI-Gateway-2.2.1-x86_64.AppImage`. Make it executable and
+launch it directly:
+
+```bash
+chmod +x dist/DeepAI-Gateway-2.2.1-x86_64.AppImage
+./dist/DeepAI-Gateway-2.2.1-x86_64.AppImage
+```
+
+Closing the desktop window hides it to the system tray, leaving the local API
+running in the background. Use the tray menu to reopen the dashboard or choose
+**Quit DeepAI Gateway** to stop it. Re-launching the app while it is already
+running reopens the dashboard.
+
+The desktop app opens DeepAI sign-in in your default web browser, where your
+existing DeepAI login session can be used. After successful sign-in, the
+session is synced back to the desktop dashboard. App data lives in
+`~/.config/deepai-gateway/`. API keys created in the
+original web deployment are not copied into the desktop app; each has its own
+local database. The command-line/server install below remains available and
+unchanged.
+
 A single small process is enough. The database is a local file; there is no
 Redis, Postgres, Docker requirement or reverse-proxy dependency.
 

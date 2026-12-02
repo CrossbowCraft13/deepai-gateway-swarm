@@ -27,6 +27,11 @@ import { dashboardLocale, renderShell, translator } from './web/shell.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+function notifyParent(message) {
+  if (process.parentPort) process.parentPort.postMessage(message);
+  else if (typeof process.send === 'function') process.send(message);
+}
+
 process.umask(0o077);
 
 let config;
@@ -80,7 +85,8 @@ registerAuthRoutes(router, {
   db,
   logger,
   fetchImpl: transport.fetch,
-  onSignIn: () => {
+  onSignIn: ({ session }) => {
+    notifyParent({ type: 'signed-in', token: session.token, expiresAt: session.expiresAt });
     catalog.warm().catch((error) => {
       logger.warn(`model catalog after sign-in: ${error?.message ?? error}`);
     });
@@ -323,7 +329,11 @@ const signInPolicy = boot.allowlist ? 'allowlist' : 'open';
 logger.info(`upstream keys ${boot.upstreamKeys}, dashboard sign-in DeepAI callback, policy ${signInPolicy}`);
 
 server.listen(config.port, config.host, () => {
-  logger.info('ready');
+  const address = server.address();
+  const port = typeof address === 'object' && address !== null ? address.port : config.port;
+  logger.info(`ready on ${port}`);
+  const ready = { type: 'ready', port };
+  notifyParent(ready);
 });
 
 server.on('error', (error) => {
