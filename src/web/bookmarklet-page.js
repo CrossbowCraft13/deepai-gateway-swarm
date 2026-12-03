@@ -21,13 +21,14 @@ const BOOKMARKLET = `(function(){
   function panel(){
     if (state.panel) return state.panel;
     var p = num('div');
-    p.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:360px;'
+    p.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:380px;'
       + 'background:#171a2b;color:#eef0ff;font:13px/1.45 system-ui,sans-serif;border-radius:14px;'
-      + 'box-shadow:0 12px 40px rgba(0,0,0,.45);padding:14px 16px;border:1px solid #3b3f63';
+      + 'box-shadow:0 12px 40px rgba(0,0,0,.45);padding:14px 16px;border:1px solid #3b3f63;'
+      + 'max-height:80vh;overflow:auto';
     p.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center">'
-      + '<b>🐝 Swarm QR helper</b>'
-      + '<span data-act="close" style="cursor:pointer;opacity:.7">✕</span></div>'
-      + '<div data-log style="margin-top:8px;opacity:.85">Mining this page…</div>'
+      + '<b>\ud83d\udc1d Swarm QR helper v3</b>'
+      + '<span data-act="close" style="cursor:pointer;opacity:.7">\u2715</span></div>'
+      + '<div data-log style="margin-top:8px;opacity:.9"></div>'
       + '<div data-intent style="margin-top:10px"></div>'
       + '<div data-cands style="margin-top:10px"></div>';
     document.body.appendChild(p);
@@ -40,8 +41,9 @@ const BOOKMARKLET = `(function(){
   }
   function showIntent(number, body){
     var box = panel().querySelector('[data-intent]');
+    if (state.lastIntent === body) return;
     state.lastIntent = body;
-    box.innerHTML = '<div style="margin-bottom:6px">📲 <b>Text this from any phone</b> (one send per account; your number is not tied to it):</div>'
+    box.innerHTML = '<div style="margin-bottom:6px">\ud83d\udcdf <b>Text this from any phone</b>:</div>'
       + '<div style="background:#232746;border-radius:10px;padding:10px">'
       + '<div>To: <b>' + number + '</b></div>'
       + '<div>Message: <b>' + body + '</b></div>'
@@ -53,51 +55,68 @@ const BOOKMARKLET = `(function(){
     };
   }
   function handleSmsHref(href){
+    if (!href || state.lastIntent) return false;
     try {
-      var raw = decodeURIComponent(href.replace(/^sms:\\/\\//,'sms:').replace(/^sms:/,''));
-      var split = raw.match(/([^/?&]+)[/?&]+body=([\\s\\S]+)/);
+      var raw = decodeURIComponent(String(href).replace(/^sms:\/\//,'sms:').replace(/^sms:/,''));
+      var split = raw.match(/([^/?&]+)[/?&]+body=([\s\S]+)/);
       if (!split) return false;
       showIntent(decodeURIComponent(split[1]).trim(), decodeURIComponent(split[2]));
       return true;
     } catch (e) { return false; }
   }
-  /* Primary tactic on Google's QR page: the verification URL lives in the
-     page itself (data blobs, hidden anchors, initial-state scripts). Mine
-     everything before resorting to image decoding. */
-  function mineCandidates(){
-    var out = [], seen = {};
+  function harvestDoc(doc, label){
+    var found = [];
     function add(u){
-      if (!u || seen[u]) return;
-      seen[u] = 1;
-      if (/accounts\\.google\\.com/.test(u)
-          && /(devicephoneverification|crossflowverification|devicecheck|continuation|SVCM|BusPatrol)/i.test(u)) {
-        out.push(u);
+      if (!u) return;
+      u = String(u).replace(/&amp;/g, '&');
+      for (var k = 0; k < found.length; k++) if (found[k].u === u) return;
+      if (/accounts\.google\.com/.test(u)
+        && /(devicephoneverification|crossflowverification)/i.test(u)) {
+        found.push({ u: u, via: label });
       }
     }
     var i;
-    var anchors = document.querySelectorAll('a[href]');
-    for (i = 0; i < anchors.length; i++) add(anchors[i].getAttribute('href'));
-    var html = document.documentElement.outerHTML;
-    var rx = /https:\\/\\/accounts\\.google\\.com\\/[A-Za-z0-9\\/_.~:?=&%-]{20,400}/g;
-    var m;
-    while ((m = rx.exec(html)) !== null) add(m[0].replace(/&amp;/g, '&'));
+    ['a[href*="devicephoneverification"]','a[href*="DevicePhoneVerification"]',
+     'a[href*="phoneVerification"]','[data-url*="devicephoneverification"]',
+     '[data-href*="devicephoneverification"]'].forEach(function(sel){
+      var els = doc.querySelectorAll(sel);
+      for (i = 0; i < els.length; i++) {
+        add(els[i].href || els[i].getAttribute('data-url') || els[i].getAttribute('data-href'));
+      }
+    });
+    var allLinks = doc.querySelectorAll('a[href]');
+    for (i = 0; i < allLinks.length; i++) add(allLinks[i].getAttribute('href'));
+    var dataAttrs = doc.querySelectorAll('[data-url],[data-href],[data-link]');
+    for (i = 0; i < dataAttrs.length; i++) {
+      add(dataAttrs[i].getAttribute('data-url') || dataAttrs[i].getAttribute('data-href')
+        || dataAttrs[i].getAttribute('data-link'));
+    }
     try {
-      performance.getEntriesByType('resource').forEach(function(en){
-        if (en.name.indexOf('http') === 0) add(en.name);
-      });
+      var html = doc.documentElement.outerHTML;
+      var rx = /https:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/gi;
+      var m;
+      while ((m = rx.exec(html)) !== null) add(m[0]);
     } catch (e) {}
-    return out;
+    try {
+      var scripts = doc.querySelectorAll('script');
+      for (i = 0; i < scripts.length; i++) {
+        var txt = scripts[i].textContent || '';
+        var sm = txt.match(/https:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/i);
+        if (sm) add(sm[0]);
+      }
+    } catch (e) {}
+    return found;
   }
   function decodeImages(done){
-    var imgs = document.querySelectorAll('img[src^="data:image"], canvas, img[src*="qr"]');
+    var imgs = document.querySelectorAll('img, canvas');
     var left = imgs.length, out = null, failed = false;
-    if (!left) { done(null, 'no images'); return; }
+    if (!left) { done(null, 'no images on page'); return; }
     var api = 'https://api.qrserver.com/v1/read-qr-code/';
     Array.prototype.forEach.call(imgs, function(img){
       try {
-        var c = num('canvas');
-        c.width = img.naturalWidth || img.width; c.height = img.naturalHeight || img.height;
-        if (!c.width || !c.height) { if(!--left && !out) done(null, 'zero-size'); return; }
+        var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (w < 60 || h < 60) { if(!--left && !out) done(null, 'no sized images'); return; }
+        var c = num('canvas'); c.width = w; c.height = h;
         c.getContext('2d').drawImage(img, 0, 0);
         var png = c.toDataURL('image/png');
         var bytes = atob(png.split(',')[1]), arr = new Uint8Array(bytes.length);
@@ -107,73 +126,82 @@ const BOOKMARKLET = `(function(){
           .then(function(r){ return r.json(); })
           .then(function(d){
             var sym = d && d[0] && d[0].symbol && d[0].symbol[0];
-            if (sym && sym.data && /^https?:/.test(sym.data)) out = sym.data;
+            if (sym && sym.data && sym.data.indexOf('http') === 0) out = sym.data;
             if (!--left) done(out, failed ? 'network' : null);
           })
           .catch(function(){ failed = true; if (!--left) done(out, 'network blocked'); });
       } catch (e) { failed = true; if (!--left) done(out, 'tainted canvas'); }
     });
   }
-  function watch(rootWin){
+  function watch(win){
     var seen = 0;
     var timer = setInterval(function(){
       try {
-        var doc = rootWin.document || rootWin.contentDocument;
-        if (!doc) return;
-        var link = doc.querySelector('a[href^="sms:"], a[href^="sms://"]');
-        if (link && link.href) handleSmsHref(link.href);
+        var doc = win.document;
+        var smsA = doc.querySelector('a[href^="sms:"], a[href^="sms://"]');
+        if (smsA && smsA.href) { handleSmsHref(smsA.href); return; }
         var html = doc.documentElement.outerHTML;
-        var m = html.match(/sms:\\/\\/[^\\s"'<>?]+\\?body=[^\\s"'<>]+|sms:[+0-9]+\\?body=[^\\s"'<>]+/);
+        var m = html.match(/sms:\/\/[^\s"'<>?]+\\?body=[^\s"'<>]+|sms:[+0-9()-]+\\?body=[^\s"'<>]+/);
         if (m) handleSmsHref(m[0]);
-      } catch (e) { /* cross-origin while navigating: expected */ }
-      if (++seen > 900) clearInterval(timer);
-    }, 1200);
+      } catch (e) { }
+      if (++seen > 1200) clearInterval(timer);
+    }, 1000);
     state.observer = timer;
   }
-  function openAndWatch(url){
-    log('Opening verification page…');
+  function openAndWatch(url, via){
+    log('\u2714 Got the verification URL<br><span style="opacity:.7;font-size:11px">via '
+      + via + ' \u2014 opening\u2026</span>');
     var w = window.open(url, '_blank');
-    if (w) setTimeout(function(){ try { watch(w); } catch(e) { watch(window); } }, 1500);
-    else log('Popup blocked — allow popups for this site, then press me again.');
+    if (w) {
+      log('\u2714 Verification page opened in a new tab.<br><b>Click "Send SMS" there.</b> '
+        + 'The passphrase appears back in this panel automatically.');
+      setTimeout(function(){ try { watch(w); } catch(e) {} }, 1500);
+      setTimeout(function(){ try { watch(w); } catch(e) {} }, 4000);
+    } else {
+      log('Pop-up was blocked!<br><b>Allow pop-ups</b> for this site (icon in the address '
+        + 'bar), then click me again \u2014 the link stays on the page.');
+    }
   }
   var api = {
     toggle: function(){ state.panel ? api.stop() : api.start(); },
     start: function(){
       panel();
       var here = location.href;
-      var isWall = here.indexOf('crossflowverification') > -1
-        || here.indexOf('devicephoneverification') > -1;
-      if (isWall) {
-        log('Verification page — watching for the sms: intent Google builds. '
-          + 'Click "Send SMS" if the button appears.');
+      if (here.toLowerCase().indexOf('devicephoneverification') > -1) {
+        log('\u2714 You are ON the verification page.<br><b>Click "Send SMS"</b> \u2014 '
+          + 'the passphrase will appear in this panel automatically.');
         watch(window);
         return;
       }
-      log('Mining the page for the verification URL…');
-      var cands = mineCandidates();
-      var box = panel().querySelector('[data-cands]');
+      log('Mining the page for the verification URL\u2026');
+      var cands = harvestDoc(document, 'dom-mine');
       if (cands.length > 0) {
-        box.innerHTML = '<div style="opacity:.7;margin-bottom:6px">' + cands.length
-          + ' verification link(s) found:</div>';
-        cands.slice(0, 5).forEach(function(u){
+        var box = panel().querySelector('[data-cands]');
+        box.innerHTML = '<div style="opacity:.75;margin-bottom:6px">'
+          + cands.length + ' link(s) found:</div>';
+        cands.slice(0, 5).forEach(function(cand){
           var b = num('button');
-          b.textContent = 'Open ' + u.slice(0, 60) + '…';
+          b.textContent = 'Open ' + cand.u.slice(0, 64) + '\u2026';
           b.style.cssText = 'display:block;width:100%;margin-bottom:6px;background:#232746;'
             + 'color:#eef0ff;border:0;border-radius:8px;padding:8px;cursor:pointer;'
             + 'font:11px system-ui;text-align:left';
-          b.onclick = function(){ openAndWatch(u); };
+          b.onclick = function(){ openAndWatch(cand.u, cand.via); };
           box.appendChild(b);
         });
-        openAndWatch(cands[0]);
+        openAndWatch(cands[0].u, cands[0].via);
         return;
       }
-      log('No embedded link. Trying the QR pixels…');
+      log('No link hidden in the page. Trying every image through the QR decoder\u2026');
       decodeImages(function(url, why){
-        if (url) { openAndWatch(url); return; }
-        log('<b>No link extracted on this screen.</b>'
-          + '<div style="opacity:.75;margin-top:6px">Click the QR-screen\\'s own '
-          + '"Can\\'t scan?" / "Get a link" text if present, then press me again. '
-          + (why ? '(QR decode failed: ' + why + ')' : '') + '</div>');
+        if (url) { openAndWatch(url, 'qr-decode'); return; }
+        log('<b>This QR screen carries no extractable link.</b>'
+          + '<div style="opacity:.85;margin-top:8px">'
+          + '<b>Plan B:</b> scan the QR with your phone camera \u2192 the verification page '
+          + 'opens <b>on the phone</b> \u2192 complete it there if asked, and/or copy the '
+          + 'URL of that page. If Google offers <b>"Try another way"</b>, choose it \u2014 the '
+          + '"Send SMS from any phone" route usually lives behind it.</div>'
+          + (why ? '<div style="opacity:.55;font-size:11px;margin-top:6px">(decoder: '
+            + why + ')</div>' : ''));
       });
     },
     stop: function(){
