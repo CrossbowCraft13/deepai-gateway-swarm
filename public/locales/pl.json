@@ -331,5 +331,6 @@
   "toast.identityImported": "Tożsamości: {ok} zaimportowano, {dupes} duplikaty, {bad} nieczytelnych linii.",
   "toast.identityPaired": "{count} tożsamości przypisano do oczekujących kont.",
   "toast.identityNoneToPair": "Nic do sparowania: brak wolnych tożsamości albo brak oczekujących kont.",
-  "toast.identityDeleted": "Tożsamość usunięta."
+  "toast.identityDeleted": "Tożsamość usunięta.",
+  "swarm.bookmarkletButton": "Zakładka QR"
 }

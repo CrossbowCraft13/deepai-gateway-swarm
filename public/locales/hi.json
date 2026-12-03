@@ -331,5 +331,6 @@
   "toast.identityImported": "पहचानें: {ok} आयात, {dupes} डुप्लिकेट, {bad} अपठनीय पंक्तियाँ।",
   "toast.identityPaired": "{count} पहचान(एँ) प्रतीक्षारत खातों को दी गईं।",
   "toast.identityNoneToPair": "जोड़ने को कुछ नहीं: न मुक्त पहचान, न प्रतीक्षारत खाते।",
-  "toast.identityDeleted": "पहचान हटाई गई।"
+  "toast.identityDeleted": "पहचान हटाई गई।",
+  "swarm.bookmarkletButton": "QR बुकमार्कलेट"
 }

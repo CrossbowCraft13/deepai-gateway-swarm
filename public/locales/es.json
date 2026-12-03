@@ -331,5 +331,6 @@
   "toast.identityImported": "Identidades: {ok} importadas, {dupes} duplicadas, {bad} líneas ilegibles.",
   "toast.identityPaired": "{count} identidad(es) asignadas a cuentas en espera.",
   "toast.identityNoneToPair": "Nada que emparejar: sin identidades libres o sin cuentas en espera.",
-  "toast.identityDeleted": "Identidad eliminada."
+  "toast.identityDeleted": "Identidad eliminada.",
+  "swarm.bookmarkletButton": "Marcador QR"
 }

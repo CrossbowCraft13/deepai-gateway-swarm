@@ -1563,6 +1563,15 @@ function renderSwarm() {
         // the callback, so a Google-born account recruits itself on landing.
         text: t('swarm.recruitButton'),
       }),
+      h('a', {
+        class: 'btn btn--ghost',
+        // Desktop build hands this to the OS browser — exactly where the
+        // bookmarklet should be dragged into the bookmarks bar.
+        href: '/swarm-bookmarklet',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: t('swarm.bookmarkletButton'),
+      }),
       h('button', {
         class: 'btn btn--secondary',
         type: 'button',
