@@ -21,21 +21,22 @@ const BOOKMARKLET = `(function(){
   function panel(){
     if (state.panel) return state.panel;
     var p = num('div');
-    p.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:340px;'
+    p.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:360px;'
       + 'background:#171a2b;color:#eef0ff;font:13px/1.45 system-ui,sans-serif;border-radius:14px;'
       + 'box-shadow:0 12px 40px rgba(0,0,0,.45);padding:14px 16px;border:1px solid #3b3f63';
     p.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center">'
       + '<b>🐝 Swarm QR helper</b>'
       + '<span data-act="close" style="cursor:pointer;opacity:.7">✕</span></div>'
-      + '<div data-log style="margin-top:8px;opacity:.85">Scanning this page…</div>'
-      + '<div data-intent style="margin-top:10px"></div>';
+      + '<div data-log style="margin-top:8px;opacity:.85">Mining this page…</div>'
+      + '<div data-intent style="margin-top:10px"></div>'
+      + '<div data-cands style="margin-top:10px"></div>';
     document.body.appendChild(p);
     p.querySelector('[data-act="close"]').onclick = function(){ api.stop(); };
     state.panel = p;
     return p;
   }
   function log(msg){
-    panel().querySelector('[data-log]').textContent = msg;
+    panel().querySelector('[data-log]').innerHTML = msg;
   }
   function showIntent(number, body){
     var box = panel().querySelector('[data-intent]');
@@ -60,24 +61,43 @@ const BOOKMARKLET = `(function(){
       return true;
     } catch (e) { return false; }
   }
-  function findVerificationLink(){
-    var anchors = document.querySelectorAll('a[href]');
-    for (var i = 0; i < anchors.length; i++) {
-      var h = anchors[i].getAttribute('href') || '';
-      if (h.indexOf('devicephoneverification') > -1 || h.indexOf('crossflowverification') > -1) return h;
+  /* Primary tactic on Google's QR page: the verification URL lives in the
+     page itself (data blobs, hidden anchors, initial-state scripts). Mine
+     everything before resorting to image decoding. */
+  function mineCandidates(){
+    var out = [], seen = {};
+    function add(u){
+      if (!u || seen[u]) return;
+      seen[u] = 1;
+      if (/accounts\\.google\\.com/.test(u)
+          && /(devicephoneverification|crossflowverification|devicecheck|continuation|SVCM|BusPatrol)/i.test(u)) {
+        out.push(u);
+      }
     }
-    return null;
+    var i;
+    var anchors = document.querySelectorAll('a[href]');
+    for (i = 0; i < anchors.length; i++) add(anchors[i].getAttribute('href'));
+    var html = document.documentElement.outerHTML;
+    var rx = /https:\\/\\/accounts\\.google\\.com\\/[A-Za-z0-9\\/_.~:?=&%-]{20,400}/g;
+    var m;
+    while ((m = rx.exec(html)) !== null) add(m[0].replace(/&amp;/g, '&'));
+    try {
+      performance.getEntriesByType('resource').forEach(function(en){
+        if (en.name.indexOf('http') === 0) add(en.name);
+      });
+    } catch (e) {}
+    return out;
   }
   function decodeImages(done){
     var imgs = document.querySelectorAll('img[src^="data:image"], canvas, img[src*="qr"]');
-    var left = imgs.length, out = null;
-    if (!left) return done(null);
+    var left = imgs.length, out = null, failed = false;
+    if (!left) { done(null, 'no images'); return; }
     var api = 'https://api.qrserver.com/v1/read-qr-code/';
     Array.prototype.forEach.call(imgs, function(img){
       try {
         var c = num('canvas');
         c.width = img.naturalWidth || img.width; c.height = img.naturalHeight || img.height;
-        if (!c.width || !c.height) { if(!--left && !out) done(out); return; }
+        if (!c.width || !c.height) { if(!--left && !out) done(null, 'zero-size'); return; }
         c.getContext('2d').drawImage(img, 0, 0);
         var png = c.toDataURL('image/png');
         var bytes = atob(png.split(',')[1]), arr = new Uint8Array(bytes.length);
@@ -88,26 +108,33 @@ const BOOKMARKLET = `(function(){
           .then(function(d){
             var sym = d && d[0] && d[0].symbol && d[0].symbol[0];
             if (sym && sym.data && /^https?:/.test(sym.data)) out = sym.data;
-            if (!--left) done(out);
+            if (!--left) done(out, failed ? 'network' : null);
           })
-          .catch(function(){ if (!--left) done(out); });
-      } catch (e) { if (!--left) done(out); }
+          .catch(function(){ failed = true; if (!--left) done(out, 'network blocked'); });
+      } catch (e) { failed = true; if (!--left) done(out, 'tainted canvas'); }
     });
   }
   function watch(rootWin){
     var seen = 0;
     var timer = setInterval(function(){
-      var link = rootWin.document.querySelector('a[href^="sms:"], a[href^="sms://"]');
-      if (link && link.href) handleSmsHref(link.href);
-      var consoleUrls = [];
       try {
-        var perf = rootWin.performance && rootWin.performance.getEntriesByType('resource') || [];
-        perf.forEach(function(en){ if (en.name.indexOf('sms:') === 0) consoleUrls.push(en.name); });
-      } catch (e) {}
-      if (consoleUrls.length && !state.lastIntent) handleSmsHref(consoleUrls[consoleUrls.length - 1]);
+        var doc = rootWin.document || rootWin.contentDocument;
+        if (!doc) return;
+        var link = doc.querySelector('a[href^="sms:"], a[href^="sms://"]');
+        if (link && link.href) handleSmsHref(link.href);
+        var html = doc.documentElement.outerHTML;
+        var m = html.match(/sms:\\/\\/[^\\s"'<>?]+\\?body=[^\\s"'<>]+|sms:[+0-9]+\\?body=[^\\s"'<>]+/);
+        if (m) handleSmsHref(m[0]);
+      } catch (e) { /* cross-origin while navigating: expected */ }
       if (++seen > 900) clearInterval(timer);
     }, 1200);
     state.observer = timer;
+  }
+  function openAndWatch(url){
+    log('Opening verification page…');
+    var w = window.open(url, '_blank');
+    if (w) setTimeout(function(){ try { watch(w); } catch(e) { watch(window); } }, 1500);
+    else log('Popup blocked — allow popups for this site, then press me again.');
   }
   var api = {
     toggle: function(){ state.panel ? api.stop() : api.start(); },
@@ -115,30 +142,38 @@ const BOOKMARKLET = `(function(){
       panel();
       var here = location.href;
       var isWall = here.indexOf('crossflowverification') > -1
-        || here.indexOf('devicephoneverification') > -1
-        || !!document.querySelector('[data-qr-code], img[alt*="QR" i], canvas');
+        || here.indexOf('devicephoneverification') > -1;
       if (isWall) {
-        log('Verification page — watching for the sms: intent Google builds…');
+        log('Verification page — watching for the sms: intent Google builds. '
+          + 'Click "Send SMS" if the button appears.');
         watch(window);
         return;
       }
-      var link = findVerificationLink();
-      if (link) {
-        log('Verification link found — opening it…');
-        var w = window.open(link, '_blank');
-        if (w) { setTimeout(function(){ try { watch(w); } catch(e) { watch(window); } }, 1500); }
-        else log('Popup blocked — allow popups, then retry.');
+      log('Mining the page for the verification URL…');
+      var cands = mineCandidates();
+      var box = panel().querySelector('[data-cands]');
+      if (cands.length > 0) {
+        box.innerHTML = '<div style="opacity:.7;margin-bottom:6px">' + cands.length
+          + ' verification link(s) found:</div>';
+        cands.slice(0, 5).forEach(function(u){
+          var b = num('button');
+          b.textContent = 'Open ' + u.slice(0, 60) + '…';
+          b.style.cssText = 'display:block;width:100%;margin-bottom:6px;background:#232746;'
+            + 'color:#eef0ff;border:0;border-radius:8px;padding:8px;cursor:pointer;'
+            + 'font:11px system-ui;text-align:left';
+          b.onclick = function(){ openAndWatch(u); };
+          box.appendChild(b);
+        });
+        openAndWatch(cands[0]);
         return;
       }
-      log('No verification artefact on this page. Decoding any QR images…');
-      decodeImages(function(url){
-        if (url) {
-          log('QR decoded → opening verification page…');
-          var w = window.open(url, '_blank');
-          if (w) setTimeout(function(){ try { watch(w); } catch(e) { watch(window); } }, 1500);
-        } else {
-          log('Nothing found here. Open the Google screen that shows the QR, then press me again.');
-        }
+      log('No embedded link. Trying the QR pixels…');
+      decodeImages(function(url, why){
+        if (url) { openAndWatch(url); return; }
+        log('<b>No link extracted on this screen.</b>'
+          + '<div style="opacity:.75;margin-top:6px">Click the QR-screen\\'s own '
+          + '"Can\\'t scan?" / "Get a link" text if present, then press me again. '
+          + (why ? '(QR decode failed: ' + why + ')' : '') + '</div>');
       });
     },
     stop: function(){
@@ -147,6 +182,7 @@ const BOOKMARKLET = `(function(){
     }
   };
   window.__dgQrHelper = api;
+  api.start();
 })();`
 
 export function renderBookmarkletPage({ gatewayOrigin }) {
