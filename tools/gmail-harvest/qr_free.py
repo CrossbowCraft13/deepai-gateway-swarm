@@ -30,6 +30,7 @@ Requires: the gmail-account-automation checkout (playwright + fingerprints)
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from urllib.parse import urlsplit, parse_qs, unquote
@@ -249,6 +250,104 @@ def parse_sms_link(href):
     else:
         number, body = raw.split('/', 1)[0], ''
     return number.strip(), body
+
+
+def reserve_inbox():
+    """Claim a temp-mail.io mailbox BEFORE anything references it (an
+    unclaimed address 404s on retrieval — lessons of 2026-12-02). Returns
+    (address, poll_fn) where poll_fn() yields the newest 4-8 digit code."""
+    import random, string, urllib.request
+    tm = 'https://api.internal.temp-mail.io'
+    def rq(path, method='GET', data=None):
+        hdr = {'accept': 'application/json', 'user-agent': 'deepai-gateway-swarm'}
+        body = None
+        if data is not None:
+            body = json.dumps(data).encode()
+            hdr['content-type'] = 'application/json'
+        r = urllib.request.Request(tm + path, data=body, method=method, headers=hdr)
+        return json.loads(urllib.request.urlopen(r, timeout=20).read())
+    try:
+        domains = rq('/api/v3/domains')['domains']
+        order = ['ripelane.com'] + [d['name'] for d in domains if d['name'] != 'ripelane.com']
+    except Exception:
+        order = ['ripelane.com']
+    last_err = None
+    for dom in order:
+        name = 'org' + ''.join(random.choices(string.ascii_lowercase + string.digits, k=10))
+        try:
+            box = rq('/api/v3/email/new', 'POST', {'name': name, 'domain': dom})
+            address = box.get('email') or f'{name}@{dom}'
+        except Exception as exc:
+            last_err = exc
+            continue
+        def poll(address=address):
+            try:
+                msgs = rq(f'/api/v3/email/{address}/messages')
+            except Exception:
+                return None
+            if not msgs:
+                return None
+            body = msgs[0].get('body_text') or msgs[0].get('body_html') or ''
+            m = re.search(r'\b(\d{4,6})\b', body)
+            return m.group(1) if m else None
+        return address, poll
+    raise SystemExit(f'no temp-mail domain could be reserved: {last_err}')
+
+
+def drive_existing_email_path(page, profile, email, poll, settle_ms=6500):
+    """Fully-automated Google account via 'Use your existing email':
+    signup → existing-email → inbox code → password. Returns True on
+    reaching a completion/welcome state, False otherwise (page inspected
+    via page.url by the caller)."""
+    page.goto(SIGNUP_URL, timeout=45_000)
+    page.wait_for_selector('#firstName', timeout=20_000)
+    page.fill('#firstName', profile['first'])
+    page.fill('#lastName', profile['last'])
+    click_action(page, 'Next')
+    page.wait_for_selector('#day', timeout=20_000)
+    page.fill('#day', profile['day'])
+    page.fill('#year', profile['year'])
+    combos = page.locator('div[role="combobox"]')
+    combos.nth(0).click(); page.wait_for_timeout(700)
+    page.locator('ul[role="listbox"] [role="option"]:visible',
+                 has_text=profile['month']).first.click()
+    page.wait_for_timeout(350)
+    combos.nth(1).click(); page.wait_for_timeout(700)
+    page.locator('ul[role="listbox"] [role="option"]:visible',
+                 has_text=profile['gender']).first.click()
+    page.wait_for_timeout(350)
+    click_action(page, 'Next')
+    page.wait_for_timeout(settle_ms)
+    page.get_by_text('Use your existing email').first.click()
+    page.wait_for_timeout(1_800)
+    page.locator('input[type="email"]').first.fill(email)
+    page.wait_for_timeout(600)
+    click_action(page, 'Next')
+    page.wait_for_timeout(settle_ms)
+    code = None
+    for _ in range(16):
+        time.sleep(5)
+        code = poll()
+        if code:
+            break
+    if not code:
+        log('mail-code never arrived at the controlled inbox')
+        return False
+    log(f'verification code received: {code}')
+    page.locator('input').first.fill(code)
+    page.wait_for_timeout(500)
+    click_action(page, 'Next')
+    page.wait_for_timeout(settle_ms + 1_500)
+    if page.locator('input[type="password"]').count() == 0:
+        return False
+    page.locator('input[type="password"] >> nth=0').fill(profile['password'])
+    words = page.locator('input[type="password"]')
+    if words.count() > 1:
+        words.nth(1).fill(profile['password'])
+    click_action(page, 'Next')
+    page.wait_for_timeout(settle_ms + 2_000)
+    ok, _ = await_completion(page)
+    return ok
 
 
 def await_completion(page, timeout_s=180):

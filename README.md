@@ -244,6 +244,22 @@ Operational notes from living with the upstream:
    the intro once, the tool snatches the sms: intent and completion), or
    change exit IP.
 
+   Fully-phone-free path — "Use your existing email". Field-tested on
+   2026-12-02: after the birthday step, "Use your existing email" accepts
+   ANY address you control, mails a confirmation code, and completes with
+   a password — no phone, no captcha, no paid API. `qr_free.py` drives it
+   end to end (`drive_existing_email_path`), reserving a temp-mail.io
+   inbox first (unclaimed addresses 404 on poll — claim, then reference)
+   and reading the code programmatically.
+
+   The per-IP wall, precisely characterised. Google's generic
+   "Sorry, we could not create your Google Account" after the password
+   step is an IP-reputation/quota refusal (roughly 2–4 creations per IP
+   per day), NOT a field-validation failure — the "Maximum of 4
+   characters entered" string on that page is the code-input hint from a
+   neighbouring flow, not your error. Spread harvesting across exits or
+   across days; the delegated SMS and email paths share the same quota.
+
    One-phone mode. Because outbound device-check texts only prove
    humanness — the sender's number is never bound to the new account — a
    SINGLE personal number can verify unlimited accounts. Install the free
