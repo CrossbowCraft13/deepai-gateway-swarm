@@ -321,7 +321,7 @@
   "swarm.identityLinked": "Linked to",
   "swarm.identityHasRecovery": "recovery on file",
   "swarm.identityImportTitle": "Import Google identities",
-  "swarm.identityImportHint": "One account per line: email, password, optionally recovery and notes. Separators : | ; , or tab all work.",
+  "swarm.identityImportHint": "One account per line. Accepts classic `email:password[:recovery]` lines AND the `results.jsonl` emitted by gmail-account-automation (failed rows are dropped automatically). Separators : | ; , or tab.",
   "swarm.identityPlaceholderLabel": "Harvest lines",
   "swarm.identityPlaceholder": "bot.smith.4821@gmail.com:S0meth1ng!Strong:recover.me@gmail.com\nsecond.one777@gmail.com:Another-Pass-99",
   "swarm.identityImportSubmit": "Import",

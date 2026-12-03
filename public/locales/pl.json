@@ -321,7 +321,7 @@
   "swarm.identityLinked": "Powiązana z",
   "swarm.identityHasRecovery": "zapisany e-mail zapasowy",
   "swarm.identityImportTitle": "Importuj tożsamości Google",
-  "swarm.identityImportHint": "Jedno konto na linię: email, hasło, opcjonalnie e-mail zapasowy i notatki. Separatory : | ; , lub tab — wszystko działa.",
+  "swarm.identityImportHint": "Jedno konto na linię. Przyjmuje klasyczne linie `email:hasło[:zapasowy]` ORAZ `results.jsonl` z gmail-account-automation (nieudane wiersze padają same). Separatory : | ; , lub tab.",
   "swarm.identityPlaceholderLabel": "Linie zbioru",
   "swarm.identityPlaceholder": "bot.smith.4821@gmail.com:S0meth1ng!Strong:recover.me@gmail.com\nsecond.one777@gmail.com:Another-Pass-99",
   "swarm.identityImportSubmit": "Importuj",

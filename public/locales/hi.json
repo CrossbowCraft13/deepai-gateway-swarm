@@ -321,7 +321,7 @@
   "swarm.identityLinked": "जुड़ी है",
   "swarm.identityHasRecovery": "रिकवरी दर्ज है",
   "swarm.identityImportTitle": "Google पहचान आयात करें",
-  "swarm.identityImportHint": "प्रति पंक्ति एक खाता: ईमेल, पासवर्ड, वैकल्पिक रिकवरी और नोट्स। सेपरेटर : | ; , या टैब सब चलेंगे।",
+  "swarm.identityImportHint": "प्रति पंक्ति एक खाता। क्लासिक `ईमेल:पासवर्ड[:रिकवरी]` पंक्तियाँ और gmail-account-automation की `results.jsonl` दोनों चलती हैं (असफल पंक्तियाँ स्वतः हट जाती हैं)। सेपरेटर : | ; , या टैब।",
   "swarm.identityPlaceholderLabel": "फ़सल पंक्तियाँ",
   "swarm.identityPlaceholder": "bot.smith.4821@gmail.com:S0meth1ng!Strong:recover.me@gmail.com\nsecond.one777@gmail.com:Another-Pass-99",
   "swarm.identityImportSubmit": "आयात",

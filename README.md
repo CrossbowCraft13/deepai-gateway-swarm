@@ -209,15 +209,23 @@ Operational notes from living with the upstream:
   automatically from their stored credentials one per maintenance cycle.
 - **Identity ledger.** One Google identity powers exactly one DeepAI
   account, and identities are scarce. The Swarm tab includes a ledger:
-  paste the harvest from any bulk Google-account creator (for example
-  Auto-Gmail-Creator's `Created.txt`, `email:password[...]` lines with
-  flexible separators), press **Auto-assign**, and every consent-waiting
-  account is paired with its own identity. The account's connection helper
-  then presents the assigned identity's credentials at the moment of use —
-  nothing leaves the server except the masked listing. Google's own
-  safeguards (phone verification per handful of accounts, bot detection)
-  still apply when you build the harvest, so keep volume reasonable and
-  expect some attrition among freshly minted Google accounts.
+  paste the harvest from any bulk Google-account creator — both classic
+  `email:password` lines and the `results.jsonl` emitted by
+  [gmail-account-automation](https://github.com/jocasta-debug/gmail-account-automation)
+  (failed-run rows are dropped automatically) — then press **Auto-assign**
+  and every consent-waiting account is paired with its own identity. The
+  account's connection helper then presents the assigned identity's
+  credentials at the moment of use; nothing leaves the server except the
+  masked listing. For harvesting at scale, `tools/gmail-harvest/harvest.sh`
+  drives that framework end to end (clone → venv → 5sim SMS → JSONL →
+  ledger-ready lines). Field-tested notes from driving that framework
+  against live Google (Dec 2026): the whole signup path — name, the custom
+  ARIA birthday/gender dropdowns, username suggestion, password — runs
+  clean in a mobile-emulated Playwright context with **no interactive
+  captcha**, and the run ends at a device/phone verification wall where a
+  rented SMS activation (~$0.02–0.11, indonesia/kenya/philippines tiers)
+  completes it; budget for the occasional retry, add each account's
+  recovery e-mail in the ledger, and keep the harvest spreadsheet honest.
 
 Swarm behaviour at a glance:
 

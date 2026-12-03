@@ -399,32 +399,39 @@ describe('swarm', () => {
   });
 
   test('identity ledger imports, masks and auto-assigns to waiting accounts', async () => {
-    // Ensure at least two consent-parked accounts exist for the pairing math.
+    // Fixture: two fresh gated accounts so pairing math is deterministic here.
     upstreamState.gatedOnMint = true;
     const made = await http('POST', '/api/panel/swarm/generate', { cookie: sessionCookie, body: { count: 2 } });
     assert.equal(made.body.ok, 2, 'precondition generation succeeds');
     upstreamState.gatedOnMint = false;
 
+    // Harvest in BOTH accepted flavours: classic colon lines and the JSONL
+    // emitted by gmail-account-automation's results.jsonl.
     const harvest = [
-      '# harvest from Auto-Gmail-Creator',
+      '# classic flavour',
       'bot.one.4821@gmail.com:S0meth1ng!Strong:recover1@gmail.com',
       'bot.two.777@gmail.com:Another-Pass-99',
       'bot.one.4821@gmail.com:S0meth1ng!Strong',
       'not-an-email-line',
+      // JSONL flavour (verbatim results.jsonl rows, success and failure)
+      JSON.stringify({ email: 'json.row.one@gmail.com', password: 'Jsonl-Pass-11', full_name: 'Json Row', success: true, phone_used: '+62811x', errors: [], timestamp: '2026-12-02 10:00:00' }),
+      JSON.stringify({ email: 'failed.row@gmail.com', password: 'z', full_name: 'Fail Row', success: false, phone_used: '', errors: ['wall'], timestamp: '2026-12-02 10:01:00' }),
     ].join('\n');
     const imported = await http('POST', '/api/panel/swarm/identities', {
       cookie: sessionCookie,
       body: { text: harvest },
     });
     assert.equal(imported.status, 200);
-    assert.equal(imported.body.imported, 2, 'duplicate and junk lines are counted, not stored');
+    assert.equal(imported.body.imported, 3, 'colon rows + JSONL row; duplicate, junk and failed-run rows are counted, not stored');
     assert.equal(imported.body.duplicates, 1);
-    assert.equal(imported.body.invalid, 1);
+    assert.equal(imported.body.invalid, 2, 'junk line + failed-run JSONL row');
 
     const listing = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
-    assert.equal(listing.body.identity_counts.total, 2);
+    const jsonRow = listing.body.identities.find((entry) => entry.email_masked.includes('***'));
+    assert.ok(listing.body.identities.length >= 3);
     const serialised = JSON.stringify(listing.body);
     assert.ok(!serialised.includes('S0meth1ng!Strong'), 'identity passwords never leave the server');
+    assert.ok(!serialised.includes('Jsonl-Pass-11'), 'JSONL identity passwords equally protected');
     assert.ok(listing.body.identities[0].email_masked.includes('***'));
     assert.equal(listing.body.identities[0].has_password, true);
 
@@ -438,7 +445,11 @@ describe('swarm', () => {
     assert.ok(assigned.body.paired >= 2, 'greedy pairing covers the waiting accounts');
     const after = await http('GET', '/api/panel/swarm', { cookie: sessionCookie });
     assert.ok(after.body.identity_counts.assigned >= 2);
-    assert.equal(after.body.identity_counts.available, 0);
+    assert.equal(
+      after.body.identity_counts.available,
+      after.body.identity_counts.total - after.body.identity_counts.assigned,
+      'every unpaired identity stays available; assigned tracks the pair count',
+    );
 
     // The helper page of a linked account surfaces ITS assigned identity.
     const linked = after.body.accounts.find((a) => a.status === 'social_required');

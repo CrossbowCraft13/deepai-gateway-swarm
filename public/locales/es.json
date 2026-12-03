@@ -321,7 +321,7 @@
   "swarm.identityLinked": "Vinculada a",
   "swarm.identityHasRecovery": "recuperación registrada",
   "swarm.identityImportTitle": "Importar identidades de Google",
-  "swarm.identityImportHint": "Una cuenta por línea: correo, contraseña y opcionalmente recuperación y notas. Separadores : | ; , o tabulación.",
+  "swarm.identityImportHint": "Una cuenta por línea. Acepta líneas clásicas `correo:contraseña[:recuperación]` Y el `results.jsonl` de gmail-account-automation (las filas fallidas se descartan solas). Separadores : | ; , o tabulación.",
   "swarm.identityPlaceholderLabel": "Líneas cosechadas",
   "swarm.identityPlaceholder": "bot.smith.4821@gmail.com:S0meth1ng!Strong:recover.me@gmail.com\nsecond.one777@gmail.com:Another-Pass-99",
   "swarm.identityImportSubmit": "Importar",

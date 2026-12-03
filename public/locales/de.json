@@ -321,7 +321,7 @@
   "swarm.identityLinked": "Verknüpft mit",
   "swarm.identityHasRecovery": "Wiederherstellung hinterlegt",
   "swarm.identityImportTitle": "Google-Identitäten importieren",
-  "swarm.identityImportHint": "Ein Konto pro Zeile: E-Mail, Passwort, optional Wiederherstellungs-E-Mail und Notizen. Trenner : | ; , oder Tab - alles möglich.",
+  "swarm.identityImportHint": "Ein Konto pro Zeile. Akzeptiert klassische `E-Mail:Passwort[:Wiederherstellung]`-Zeilen UND die `results.jsonl` von gmail-account-automation (fehlgeschlagene Zeilen werden automatisch verworfen). Trenner : | ; , oder Tab.",
   "swarm.identityPlaceholderLabel": "Ernte-Zeilen",
   "swarm.identityPlaceholder": "bot.smith.4821@gmail.com:S0meth1ng!Strong:recover.me@gmail.com\nsecond.one777@gmail.com:Another-Pass-99",
   "swarm.identityImportSubmit": "Importieren",

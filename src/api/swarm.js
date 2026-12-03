@@ -193,10 +193,12 @@ function rawCredentials(db, id) {
 }
 
 /**
- * Parses identity harvest lines from bulk Google-account creators such as
- * Auto-Gmail-Creator. Accepts `email:password[:recovery][:more…]` plus
- * `,`/`|`/`;`/tab separators and arbitrary trailing fields; the email is
- * whichever field contains an `@`.
+ * Parses identity harvest lines from bulk Google-account creators. Two
+ * flavours accepted, mixed freely:
+ *  - JSONL, as written by gmail-account-automation and friends:
+ *      {"email":"x@gmail.com","password":"p","full_name":"X Y", ...}
+ *  - classic `email:password[:recovery][:more…]` with `|`,`;`,`,`,tab separators.
+ * Returns {valid:[{email,password,recovery,note}], invalid}.
  */
 export function parseIdentityLines(text) {
   const valid = [];
@@ -204,6 +206,35 @@ export function parseIdentityLines(text) {
   for (const rawLine of String(text ?? '').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line === '' || line.startsWith('#')) continue;
+    // JSONL flavour: recognisable by a leading brace plus a quoted email key.
+    if (line.startsWith('{')) {
+      try {
+        const entry = JSON.parse(line);
+        if (entry && typeof entry === 'object' && typeof entry.email === 'string'
+          && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email)
+          && typeof entry.password === 'string' && entry.password !== '') {
+          // Harvest-tool rows carry an overall outcome; failed creations are
+          // not usable identities, so they are dropped rather than stored.
+          if (entry.success === false) {
+            invalid += 1;
+            continue;
+          }
+          valid.push({
+            email: entry.email.toLowerCase(),
+            password: entry.password,
+            recovery: typeof entry.recovery === 'string' && entry.recovery !== '' ? entry.recovery : null,
+            note: [entry.full_name, entry.phone_used, entry.timestamp]
+              .filter((part) => typeof part === 'string' && part !== '')
+              .join(' · ') || null,
+          });
+          continue;
+        }
+      } catch {
+        // fall through to the plain-text parser
+      }
+      invalid += 1;
+      continue;
+    }
     const fields = line.split(/[:|;\t,]+/).map((field) => field.trim()).filter((field) => field !== '');
     if (fields.length < 2) {
       invalid += 1;
