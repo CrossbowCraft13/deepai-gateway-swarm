@@ -227,6 +227,23 @@ Operational notes from living with the upstream:
   completes it; budget for the occasional retry, add each account's
   recovery e-mail in the ledger, and keep the harvest spreadsheet honest.
 
+   Phone-cheaper completion — `tools/gmail-harvest/qr_free.py`. Organic
+   variant of the technique behind uniquetools.app's
+   "create-email-account-without-qr-code" bookmarklet: at the device-check
+   wall Google offers **"Send SMS"** — an *outbound*
+   `sms:<GOOGLE_NUMBER>?body=<PASSPHRASE>` intent. Sending that passphrase
+   **from any phone you control** proves humanness *without binding the
+   sender's number to the new account* — one handset (plan SIM, VoIP DID,
+   or an old Android running a self-hosted SMS-gateway app such as
+   textbee) can thereby verify a whole flock. Bridges: `manual` (the tool
+   prints "text MSG to NUM"), `textbee`/`sgate` (free self-hosted
+   Android-SMS-gateway REST), `twilio` (VoIP DID), `mock` (dry-run).
+   Rows land in `results-organic.jsonl`, ingested by the ledger like any
+   harvest. Risk engines gate how often the Send-SMS path is *offered*;
+   on an intro-loop stall, rerun `--supervised --headed` (a human passes
+   the intro once, the tool snatches the sms: intent and completion), or
+   change exit IP.
+
 Swarm behaviour at a glance:
 
 - Routing: ready swarm keys are fused into the upstream key pool; the gateway
