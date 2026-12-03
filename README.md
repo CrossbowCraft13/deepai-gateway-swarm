@@ -244,6 +244,26 @@ Operational notes from living with the upstream:
    the intro once, the tool snatches the sms: intent and completion), or
    change exit IP.
 
+   One-phone mode. Because outbound device-check texts only prove
+   humanness — the sender's number is never bound to the new account — a
+   SINGLE personal number can verify unlimited accounts. Install the free
+   textbee app on your own Android, export `TEXTBEE_*`, and run with
+   `--supervised --bridge textbee`: Google's fresh passphrase is pushed to
+   your handset and sent automatically, zero taps per account.
+
+   Trust pooling — `--reuse-state`. After the first success the tool saves
+   Google's device-trust cookies together with the exact fingerprint
+   persona that earned them (`tools/gmail-harvest/trust-pool/`); later
+   runs seed their contexts with both, which is the practical meaning of
+   "keeping the connection with Google": subsequent creations meet fewer
+   walls. Completed accounts additionally read their assigned address
+   from myaccount.google.com, so ledger rows import complete.
+
+   The gateway also serves our own hardened variant of the famous QR
+   bookmarklet at `/swarm-bookmarklet` — drag it to your bookmarks bar and
+   it finds verification links, decodes QRs and surfaces the
+   number+passphrase pair on any Google screen, from any normal browser.
+
 Swarm behaviour at a glance:
 
 - Routing: ready swarm keys are fused into the upstream key pool; the gateway

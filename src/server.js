@@ -25,6 +25,7 @@ import { registerAnthropicRoutes } from './api/anthropic.js';
 import { sessionCookieName, sessionFromRequest } from './auth/session.js';
 import { advertisedCallbackPort, loopbackCallbackUrl } from './auth/routes.js';
 import { renderModelsView } from './web/models-page.js';
+import { renderBookmarkletPage } from './web/bookmarklet-page.js';
 import { dashboardLocale, renderShell, translator } from './web/shell.js';
 import { Swarm } from './swarm/swarm.js';
 
@@ -244,6 +245,15 @@ async function handle(req, res) {
       return;
     }
     await serveModels(res, req);
+    return;
+  }
+
+  if (requestUrl.pathname === '/swarm-bookmarklet') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      errorJson(res, 405, 'method_not_allowed', 'This page is read-only.');
+      return;
+    }
+    html(res, 200, renderBookmarkletPage({ gatewayOrigin: config.publicUrl }));
     return;
   }
 
