@@ -69,6 +69,8 @@ const BOOKMARKLET = `(function(){
     function add(u){
       if (!u) return;
       u = String(u).replace(/&amp;/g, '&');
+      var mi = u.match(/^intent:\/\/([^#]+)/);
+      if (mi) u = 'https://' + mi[1];
       for (var k = 0; k < found.length; k++) if (found[k].u === u) return;
       if (/accounts\.google\.com/.test(u)
         && /(devicephoneverification|crossflowverification)/i.test(u)) {
@@ -78,7 +80,7 @@ const BOOKMARKLET = `(function(){
     var i;
     ['a[href*="devicephoneverification"]','a[href*="DevicePhoneVerification"]',
      'a[href*="phoneVerification"]','[data-url*="devicephoneverification"]',
-     '[data-href*="devicephoneverification"]'].forEach(function(sel){
+     '[data-href*="devicephoneverification"]','a[href^="intent:"]'].forEach(function(sel){
       var els = doc.querySelectorAll(sel);
       for (i = 0; i < els.length; i++) {
         add(els[i].href || els[i].getAttribute('data-url') || els[i].getAttribute('data-href'));
@@ -96,6 +98,8 @@ const BOOKMARKLET = `(function(){
       var rx = /https:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/gi;
       var m;
       while ((m = rx.exec(html)) !== null) add(m[0]);
+      var rxI = /intent:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/gi;
+      while ((m = rxI.exec(html)) !== null) add(m[0]);
     } catch (e) {}
     try {
       var scripts = doc.querySelectorAll('script');
