@@ -14,45 +14,59 @@ import { escapeHtml } from './escape.js';
  * Runs entirely client-side; nothing is transmitted anywhere.
  */
 
-const BOOKMARKLET = `(function(){
+const BOOKMARKLET = String.raw`(function(){
   if (window.__dgQrHelper) { window.__dgQrHelper.toggle(); return; }
   var state = { panel:null, observer:null, lastIntent:'' };
   function num(x){ return document.createElement(x); }
+  function node(tag, css, text){
+    var e = document.createElement(tag);
+    if (css) e.style.cssText = css;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
   function panel(){
     if (state.panel) return state.panel;
-    var p = num('div');
-    p.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:380px;'
+    var wrap = node('div', 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:380px;'
       + 'background:#171a2b;color:#eef0ff;font:13px/1.45 system-ui,sans-serif;border-radius:14px;'
       + 'box-shadow:0 12px 40px rgba(0,0,0,.45);padding:14px 16px;border:1px solid #3b3f63;'
-      + 'max-height:80vh;overflow:auto';
-    p.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center">'
-      + '<b>\ud83d\udc1d Swarm QR helper v3</b>'
-      + '<span data-act="close" style="cursor:pointer;opacity:.7">\u2715</span></div>'
-      + '<div data-log style="margin-top:8px;opacity:.9"></div>'
-      + '<div data-intent style="margin-top:10px"></div>'
-      + '<div data-cands style="margin-top:10px"></div>';
-    document.body.appendChild(p);
-    p.querySelector('[data-act="close"]').onclick = function(){ api.stop(); };
-    state.panel = p;
-    return p;
+      + 'max-height:80vh;overflow:auto');
+    var head = node('div', 'display:flex;justify-content:space-between;align-items:center');
+    head.appendChild(node('b', null, '\ud83d\udc1d Swarm QR helper v4 (TT-safe)'));
+    var closer = node('span', 'cursor:pointer;opacity:.7', '\u2715');
+    closer.onclick = function(){ api.stop(); };
+    head.appendChild(closer);
+    wrap.appendChild(head);
+    state.logEl = node('div', 'margin-top:8px;opacity:.9', 'Working\u2026');
+    wrap.appendChild(state.logEl);
+    state.intentEl = node('div', 'margin-top:10px');
+    wrap.appendChild(state.intentEl);
+    state.candsEl = node('div', 'margin-top:10px');
+    wrap.appendChild(state.candsEl);
+    document.body.appendChild(wrap);
+    state.panel = wrap;
+    return wrap;
   }
   function log(msg){
-    panel().querySelector('[data-log]').innerHTML = msg;
+    var holder = state.logEl;
+    holder.textContent = msg;
   }
   function showIntent(number, body){
-    var box = panel().querySelector('[data-intent]');
     if (state.lastIntent === body) return;
     state.lastIntent = body;
-    box.innerHTML = '<div style="margin-bottom:6px">\ud83d\udcdf <b>Text this from any phone</b>:</div>'
-      + '<div style="background:#232746;border-radius:10px;padding:10px">'
-      + '<div>To: <b>' + number + '</b></div>'
-      + '<div>Message: <b>' + body + '</b></div>'
-      + '<button data-act="copy" style="margin-top:8px;background:#7000ff;color:#fff;border:0;'
-      + 'border-radius:8px;padding:6px 14px;cursor:pointer">Copy message</button></div>';
-    box.querySelector('[data-act="copy"]').onclick = function(){
-      navigator.clipboard && navigator.clipboard.writeText(body);
-      this.textContent = 'Copied!';
+    var box = state.intentEl;
+    box.textContent = '';
+    box.appendChild(node('div', 'margin-bottom:6px', '\ud83d\udcdf Text this from any phone:'));
+    var card = node('div', 'background:#232746;border-radius:10px;padding:10px');
+    card.appendChild(node('div', null, 'To: ' + number));
+    card.appendChild(node('div', null, 'Message: ' + body));
+    var cp = node('button', 'margin-top:8px;background:#7000ff;color:#fff;border:0;'
+      + 'border-radius:8px;padding:6px 14px;cursor:pointer', 'Copy message');
+    cp.onclick = function(){
+      if (navigator.clipboard) navigator.clipboard.writeText(body);
+      cp.textContent = 'Copied!';
     };
+    card.appendChild(cp);
+    box.appendChild(card);
   }
   function handleSmsHref(href){
     if (!href || state.lastIntent) return false;
@@ -153,17 +167,14 @@ const BOOKMARKLET = `(function(){
     state.observer = timer;
   }
   function openAndWatch(url, via){
-    log('\u2714 Got the verification URL<br><span style="opacity:.7;font-size:11px">via '
-      + via + ' \u2014 opening\u2026</span>');
+    log('Got the verification URL via ' + via + ' \u2014 opening\u2026');
     var w = window.open(url, '_blank');
     if (w) {
-      log('\u2714 Verification page opened in a new tab.<br><b>Click "Send SMS" there.</b> '
-        + 'The passphrase appears back in this panel automatically.');
+      log('Verification page opened in a new tab. Click \"Send SMS\" there \u2014 the passphrase will appear back in this panel.');
       setTimeout(function(){ try { watch(w); } catch(e) {} }, 1500);
       setTimeout(function(){ try { watch(w); } catch(e) {} }, 4000);
     } else {
-      log('Pop-up was blocked!<br><b>Allow pop-ups</b> for this site (icon in the address '
-        + 'bar), then click me again \u2014 the link stays on the page.');
+      log('Pop-up blocked! Allow pop-ups for this site, then click me again \u2014 the link stays on the page.');
     }
   }
   var api = {
@@ -172,17 +183,18 @@ const BOOKMARKLET = `(function(){
       panel();
       var here = location.href;
       if (here.toLowerCase().indexOf('devicephoneverification') > -1) {
-        log('\u2714 You are ON the verification page.<br><b>Click "Send SMS"</b> \u2014 '
-          + 'the passphrase will appear in this panel automatically.');
+        log('You are ON the verification page. Click \"Send SMS\" \u2014 the passphrase will appear in this panel.');
         watch(window);
         return;
       }
       log('Mining the page for the verification URL\u2026');
       var cands = harvestDoc(document, 'dom-mine');
       if (cands.length > 0) {
-        var box = panel().querySelector('[data-cands]');
-        box.innerHTML = '<div style="opacity:.75;margin-bottom:6px">'
-          + cands.length + ' link(s) found:</div>';
+        var box = state.candsEl;
+        box.textContent = '';
+        var cap = node('div', 'opacity:.75;margin-bottom:6px',
+          cands.length + ' link(s) found:');
+        box.appendChild(cap);
         cands.slice(0, 5).forEach(function(cand){
           var b = num('button');
           b.textContent = 'Open ' + cand.u.slice(0, 64) + '\u2026';
@@ -198,14 +210,11 @@ const BOOKMARKLET = `(function(){
       log('No link hidden in the page. Trying every image through the QR decoder\u2026');
       decodeImages(function(url, why){
         if (url) { openAndWatch(url, 'qr-decode'); return; }
-        log('<b>This QR screen carries no extractable link.</b>'
-          + '<div style="opacity:.85;margin-top:8px">'
-          + '<b>Plan B:</b> scan the QR with your phone camera \u2192 the verification page '
-          + 'opens <b>on the phone</b> \u2192 complete it there if asked, and/or copy the '
-          + 'URL of that page. If Google offers <b>"Try another way"</b>, choose it \u2014 the '
-          + '"Send SMS from any phone" route usually lives behind it.</div>'
-          + (why ? '<div style="opacity:.55;font-size:11px;margin-top:6px">(decoder: '
-            + why + ')</div>' : ''));
+        log('This QR screen carries no extractable link. PLAN B: scan the QR '
+          + 'with your phone camera (the verification page then opens on the '
+          + 'phone), or use Google\'s "Try another way" if offered \u2014 the '
+          + 'Send-SMS-from-any-phone route usually lives behind it.'
+          + (why ? ' (decoder: ' + why + ')' : ''));
       });
     },
     stop: function(){

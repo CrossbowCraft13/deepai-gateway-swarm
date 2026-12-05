@@ -252,13 +252,34 @@ Operational notes from living with the upstream:
    inbox first (unclaimed addresses 404 on poll — claim, then reference)
    and reading the code programmatically.
 
-   The per-IP wall, precisely characterised. Google's generic
-   "Sorry, we could not create your Google Account" after the password
-   step is an IP-reputation/quota refusal (roughly 2–4 creations per IP
-   per day), NOT a field-validation failure — the "Maximum of 4
-   characters entered" string on that page is the code-input hint from a
-   neighbouring flow, not your error. Spread harvesting across exits or
-   across days; the delegated SMS and email paths share the same quota.
+   The per-IP wall, precisely characterised (Dec 2–5, 22 live attempts).
+Google permits roughly TWO account completions per IP per day; every
+further attempt ends in the generic "Sorry, we could not create your
+Google Account" AFTER password — the "Maximum of 4 characters entered"
+string beside it is the e-mail-code input's hint bleeding into the
+template, not your error. Rigorous separation: the failure follows
+nothing else (same fields, same codes, same paths all pass). Two levers:
+give each IP a small daily budget (humans volunteer theirs for a
+first-name basis; each desktop app install is its own IP), or front the
+fleet with rotating exits. SMS/QR crossings land BELOW the same roof.
+
+THE definitive wall-crossing test (Dec 5): journey-level verification
+with an installed bookmark, real pages, headed Chromium — payload runs,
+panel lives on the wall, and the QR "Continue" screen's link is an
+ANDROID INTENT (intent://…devicephoneverification/begin) which desktop
+Chrome ignores — hence every silent Continue. The helper normalises
+intent:// to its https twin and opens it, yielding the "Verify your
+phone number / Send SMS" screen; intents to SMS are thrown only on REAL
+pointer events (robot clicks leave the button inert; Trusted-Types also
+forbid innerHTML, which killed earlier builds — v4 builds nodes).
+
+Sequence that WORKS, hands off except the taps:
+ 1. let qr_free.py take the signup to the wall and arm BOTH panels
+ 2. you tap "Send SMS" with a real mouse (any pointer works; one tap per
+    account) — Google pre-fills the sms: passphrase aimed at its own
+    number, your messenger just sends it
+ 3. tool + watcher catch the sms: intent (DOM + console taps), harvest
+    myaccount's assigned @gmail.com, save trust state, close
 
    One-phone mode. Because outbound device-check texts only prove
    humanness — the sender's number is never bound to the new account — a
