@@ -12,3 +12,4 @@ package-lock.json
 coverage/
 dist/
 __pycache__/
+trust-pool/
