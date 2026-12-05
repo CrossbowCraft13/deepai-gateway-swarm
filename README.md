@@ -312,6 +312,22 @@ Swarm behaviour at a glance:
 - Secret handling: upstream keys are server-side only, mirroring the gateway's
   existing posture — listings mask them, API answers never include them.
 
+## Contributing an identity (volunteers)
+
+Running the swarm takes Google-account creations, and Google rations
+them per IP — so the swarm grows fastest when a few people each spend
+their own small daily budget. If you'd like to help:
+
+1. Open the gateway's **/volunteers** page.
+2. Follow the two steps there (Python + Playwright, then one command).
+3. The kit drives the whole signup, collects the e-mail code, and stops
+   at the final **Send SMS** button — press it, send the prefilled text
+   from your phone, paste the printed JSON line back on the page.
+
+Your identity lands in the ledger automatically; the gateway owner can
+revoke or delete it at any time, and your number is never bound to the
+account (the verification SMS proves humanness only).
+
 ## Dashboard sign-in
 
 The dashboard uses the same loopback callback flow as the DeepAI desktop app.
