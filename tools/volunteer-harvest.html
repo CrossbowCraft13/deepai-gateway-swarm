@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Volunteer harvest · DeepAI Gateway Swarm</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: Inter, system-ui, sans-serif; margin: 0; padding: 30px 20px 60px;
+         background: #f7f8fa; color: #1d2129; line-height: 1.55; }
+  .sheet { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { opacity: .72; margin-bottom: 22px; }
+  .card { background: #fff; border: 1px solid rgba(0,0,0,.08); border-radius: 14px;
+          padding: 20px 22px; margin: 14px 0; box-shadow: 0 4px 18px rgba(0,0,0,.05); }
+  .step { font-weight: 600; margin-bottom: 6px; }
+  code { background: rgba(0,0,0,.06); border-radius: 6px; padding: 2px 7px;
+         font-family: ui-monospace, monospace; font-size: .92em; overflow-wrap: anywhere; }
+  .field { margin: 10px 0; }
+  input { width: 100%; padding: 10px 12px; border: 1px solid rgba(0,0,0,.18);
+          border-radius: 9px; font: inherit; }
+  button { background: #7000ff; color: #fff; border: 0; border-radius: 9px;
+           padding: 11px 20px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .out { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12.5px;
+         background: #101322; color: #c7f0d2; border-radius: 10px; padding: 14px;
+         min-height: 80px; margin-top: 12px; }
+  .tiny { font-size: 12px; opacity: .6; margin-top: 14px; }
+  .warn { background: #fff7e0; border: 1px solid #edd9a1; border-radius: 10px;
+          padding: 12px 15px; margin: 12px 0; font-size: 13.5px; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>🐝 Volunteer harvest</h1>
+  <div class="sub">Donate ONE Google-account creation from your machine. Your IP has its
+     own daily quota — using it costs nothing and unlocks one more shared identity
+     for the swarm. You'll do two taps total.</div>
+
+  <div class="card">
+    <div class="step">1 · Prepare (one-time, ~3 min)</div>
+    <p>Install Python 3.9+, then run:</p>
+    <code>pip install playwright && python -m playwright install chromium</code>
+    <p>Have <code>git</code> available too — the kit clones itself on first run.</p>
+  </div>
+
+  <div class="card">
+    <div class="step">2 · Run the harvester</div>
+    <p>Paste this in a terminal (Windows: PowerShell). It downloads the kit,
+       opens a browser, fills the signup, collects the e-mail code, and pauses
+       at the final button for you:</p>
+    <code id="cmd">python &lt;(curl -fsSL http://YOUR-GATEWAY:PORT/volunteer-kit.py) --gateway http://YOUR-GATEWAY:PORT</code>
+    <p class="tiny">Replace the host if you're not on the same network as the gateway.</p>
+  </div>
+
+  <div class="card">
+    <div class="step">3 · Your two taps</div>
+    <p>When the browser stops at <b>Send SMS</b>: press the blue button, send the
+       message your phone app pre-fills, then come back and confirm. Nothing is
+       charged; standard SMS rates of your own plan apply to one outgoing text.</p>
+  </div>
+
+  <div class="card">
+    <div class="step">4 · Report the result</div>
+    <div class="field">
+      <input id="row" placeholder='Paste the JSON line the kit prints (starts with {"email")'>
+    </div>
+    <button id="send">Send to the swarm</button>
+    <div class="out" id="out">Awaiting kit output…</div>
+  </div>
+
+  <div class="warn">By volunteering you agree to use your own devices and accounts,
+     to respect Google's terms, and that the created identity joins a shared pool
+     operated by this gateway's owner. You can revoke participation anytime by
+     deleting the identity from the ledger.</div>
+</div>
+<script>
+  const out = document.getElementById('out');
+  document.getElementById('send').onclick = async () => {
+    const btn = document.getElementById('send');
+    const raw = document.getElementById('row').value.trim();
+    btn.disabled = true;
+    out.textContent = 'Sending…';
+    try {
+      const body = JSON.parse(raw);
+      const r = await fetch('/api/panel/swarm/identities', {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({ text: JSON.stringify(body) })
+      });
+      const data = await r.json();
+      out.textContent = r.ok
+        ? '✅ Admitted to the ledger: ' + JSON.stringify(data)
+        : '⚠️ ' + (data.error && data.error.message || r.status);
+    } catch (e) {
+      out.textContent = 'Could not parse that as JSON: ' + e.message;
+    }
+    btn.disabled = false;
+  };
+</script>
+</body>
+</html>

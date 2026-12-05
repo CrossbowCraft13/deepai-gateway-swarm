@@ -257,6 +257,16 @@ async function handle(req, res) {
     return;
   }
 
+  if (requestUrl.pathname === '/volunteers') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      errorJson(res, 405, 'method_not_allowed', 'This page is read-only.');
+      return;
+    }
+    const kitPage = readFileSync(resolve(ROOT, 'tools', 'volunteer-harvest.html'), 'utf8');
+    html(res, 200, kitPage.replaceAll('YOUR-GATEWAY:PORT', requestUrl.host));
+    return;
+  }
+
   const wasHandled = await router.handle(req, res, requestUrl, { requestId });
   if (wasHandled) return;
 
