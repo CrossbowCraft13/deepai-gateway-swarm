@@ -1,4 +1,4 @@
-# DeepAI Gateway
+# DeepAI Gateway Swarm (based on lavabyte's original project: https://github.com/lavabyte/deepai-gateway)
 
 A small, self-hosted gateway for DeepAI Code with an OpenAI-compatible API, an
 Anthropic-compatible API, and a web dashboard for usage statistics, model
