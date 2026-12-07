@@ -788,6 +788,7 @@ function renderOverview() {
   view.append(...[
     head,
     metrics,
+    intentsBanner,
     currencyNote(),
     h('div', { class: 'grid grid--main mt-3' },
       h('div', { class: 'stack' },
@@ -1622,7 +1623,35 @@ function renderSwarm() {
       h('span', { class: 'tiny muted', text: formatRelativeTime(run.created_at) }),
     )))));
 
-  const identitySection = swarmIdentitiesSection(data, accounts);
+  const intentsBanner = (data.sms_intents && data.sms_intents.length > 0)
+    ? section(t('swarm.intentsTitle'), t('swarm.intentsSub'),
+        h('div', { class: 'mt-2' }, h('div', { class: 'stack' },
+          ...data.sms_intents.map((intent) => h('div', { class: 'card' },
+            h('div', { class: 'row row--between row--wrap' },
+              h('div', {},
+                h('div', { class: 'mono tiny', text: `\u2192 ${intent.number}` }),
+                h('div', { class: 'mono tiny mt-2', text: intent.body }),
+                h('div', { class: 'tiny muted mt-2', text: formatRelativeTime(intent.at) })),
+              h('div', { class: 'row' },
+                h('button', {
+                  class: 'btn btn--ghost btn--sm', type: 'button',
+                  text: t('common.copy'),
+                  on: { click: (ev) => copy(intent.body, ev.currentTarget) },
+                }),
+                h('button', {
+                  class: 'btn btn--danger-ghost btn--sm', type: 'button',
+                  text: '\u2715',
+                  on: { click: async () => {
+                    try {
+                      await api(`/api/panel/swarm/sms-relay/${encodeURIComponent(intent.id)}`, { method: 'DELETE' });
+                      await reloadSwarm();
+                    } catch (error) { toast(error.message, 'error'); }
+                  } },
+                }),
+              ),
+            ))))))
+    : null;
+    const identitySection = swarmIdentitiesSection(data, accounts);
 
   clear(view);
   view.append(...[
@@ -1979,8 +2008,10 @@ async function openSwarmFinishModal(account) {
       h('span', { class: 'spacer' }),
       check,
     ),
+    h('p', { class: 'tiny muted', text: t('swarm.finishBookmarkNote') }),
     h('p', { class: 'tiny muted', text: t('swarm.finishWindowNote') }),
     h('p', { class: 'tiny muted', text: t('swarm.finishAuto') }),
+    h('p', { class: 'tiny muted', text: t('swarm.finishDivision') }),
   ));
 }
 

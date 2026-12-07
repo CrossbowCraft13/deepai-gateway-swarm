@@ -26,8 +26,10 @@ export class Router {
 
   get(path, handler) { return this.add('GET', path, handler); }
   post(path, handler) { return this.add('POST', path, handler); }
+  put(path, handler) { return this.add('PUT', path, handler); }
   patch(path, handler) { return this.add('PATCH', path, handler); }
   delete(path, handler) { return this.add('DELETE', path, handler); }
+  options(path, handler) { return this.add('OPTIONS', path, handler); }
 
   async handle(req, res, url, context) {
     const pathMatches = [];

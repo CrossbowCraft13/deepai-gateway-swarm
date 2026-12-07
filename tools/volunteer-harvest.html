@@ -98,5 +98,35 @@
     btn.disabled = false;
   };
 </script>
+<script>
+  (function(){
+    const q = new URLSearchParams(location.search);
+    const n = q.get('n'), b = q.get('b');
+    if (!n || !b) return;
+    const sheet = document.querySelector('.sheet');
+    const banner = document.createElement('div');
+    banner.className = 'card';
+    banner.style.borderColor = '#7000ff';
+    const h = document.createElement('div');
+    h.className = 'step'; h.textContent = '📟 Captured! Send this from your phone';
+    banner.appendChild(h);
+    const big = document.createElement('div');
+    big.style.cssText = 'background:#101322;color:#c7f0d2;border-radius:10px;padding:14px;font-family:ui-monospace,monospace;font-size:14px;overflow-wrap:anywhere';
+    const to = document.createElement('div'); to.textContent = 'To: ' + n;
+    const msg = document.createElement('div'); msg.textContent = 'Message: ' + b;
+    big.appendChild(to); big.appendChild(msg);
+    const cp = document.createElement('button'); cp.textContent = 'Copy message';
+    cp.style.marginTop = '10px';
+    cp.onclick = () => { navigator.clipboard.writeText(b); cp.textContent = 'Copied!'; };
+    big.appendChild(cp);
+    banner.appendChild(big);
+    const auto = document.createElement('div');
+    auto.className = 'tiny'; auto.textContent = 'This capture was also recorded to the swarm automatically \u2014 no form needed.';
+    banner.appendChild(auto);
+    sheet.prepend(banner);
+    const row = document.getElementById('row');
+    if (row) row.value = JSON.stringify({ email: null, sms_number: n, sms_body: b, success: true, notes: 'volunteer sms relay' });
+  })();
+</script>
 </body>
 </html>

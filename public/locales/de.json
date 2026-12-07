@@ -332,5 +332,9 @@
   "toast.identityPaired": "{count} Identität(en) wartenden Konten zugewiesen.",
   "toast.identityNoneToPair": "Nichts zu paaren: entweder keine freien Identitäten oder keine wartenden Konten.",
   "toast.identityDeleted": "Identität entfernt.",
-  "swarm.bookmarkletButton": "QR-Lesezeichen"
+  "swarm.bookmarkletButton": "QR-Lesezeichen",
+  "swarm.intentsTitle": "Erfasste Verifizierungscodes",
+  "swarm.intentsSub": "Live-Erfassungen des Lesezeichen-Helfers. Nachricht von einem beliebigen Telefon senden, dann ausblenden.",
+  "swarm.finishDivision": "Arbeitsteilung: Einrichtung abschließen + Helfer automatisieren alles bis zum Scharfstellen der Erfassung; der letzte Klick auf „SMS senden“ ist ein echter Mausklick von dir (Google-Regel).",
+  "swarm.finishBookmarkNote": "Ziehen Sie außerdem die QR-Lesezeichen (Schwarm-Tab → QR-Lesezeichen) in Ihre Browserleiste — auf dem Geräteprüfungsbildschirm fängt sie den Code automatisch ab und legt ihn hier ab."
 }

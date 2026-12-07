@@ -126,6 +126,39 @@ export class Swarm {
     this.timers.push(tick, refill);
   }
 
+  /* ------------------------------------------------ sms intent capture */
+
+  /**
+   * Ring of verification intents captured by the bookmarklet relay. The
+   * value is perishable (the passphrase belongs to an in-flight creation),
+   * so an in-memory ring is deliberately sufficient.
+   */
+  recordSmsIntent(intent) {
+    if (!this.smsRing) this.smsRing = [];
+    const entry = {
+      id: Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
+      number: String(intent.number || '').slice(0, 25),
+      body: String(intent.body || '').slice(0, 400),
+      via: String(intent.via || 'bookmarklet').slice(0, 40),
+      at: Date.now(),
+    };
+    this.smsRing.unshift(entry);
+    if (this.smsRing.length > 20) this.smsRing.length = 20;
+    this.logger?.info(`swarm: sms intent relayed (${entry.number})`);
+    return entry;
+  }
+
+  listSmsIntents() {
+    return (this.smsRing || []).slice();
+  }
+
+  clearSmsIntent(id) {
+    if (!this.smsRing) return 0;
+    const before = this.smsRing.length;
+    this.smsRing = this.smsRing.filter((entry) => entry.id !== id);
+    return before - this.smsRing.length;
+  }
+
   stop() {
     this.stopping = true;
     for (const timer of this.timers) clearInterval(timer);

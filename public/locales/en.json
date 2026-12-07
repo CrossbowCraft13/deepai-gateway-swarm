@@ -332,5 +332,9 @@
   "toast.identityPaired": "{count} identity/ies assigned to waiting accounts.",
   "toast.identityNoneToPair": "Nothing to pair: either no free identities or no waiting accounts.",
   "toast.identityDeleted": "Identity removed.",
-  "swarm.bookmarkletButton": "QR bookmarklet"
+  "swarm.bookmarkletButton": "QR bookmarklet",
+  "swarm.intentsTitle": "Captured verification codes",
+  "swarm.intentsSub": "Live captures from the bookmark helper. Send the message from any phone, then dismiss.",
+  "swarm.finishDivision": "Dividing the work: Finish setup + the helper automate every step up to and including arming the capture; the final Send-SMS press is a real mouse tap from you (Google's own rule).",
+  "swarm.finishBookmarkNote": "Also drag the QR bookmarklet (Swarm tab → QR bookmarklet) into your browser bar — on the device-check screen it captures the code automatically and files it here."
 }

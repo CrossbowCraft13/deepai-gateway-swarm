@@ -17,13 +17,16 @@ import {
 import { publicAccount } from '../swarm/swarm.js';
 import { issueHelperToken, verifyHelperToken } from '../swarm/helper-token.js';
 import { renderConnectPage } from '../web/connect-page.js';
-import { isPlainObject } from '../util.js';
+import { isPlainObject, clientIp } from '../util.js';
+import { RateLimiter } from '../http/limiter.js';
 import { sessionCookieName, sessionFromRequest } from '../auth/session.js';
 
 const MASK_THRESHOLD = 12;
 
 export function registerSwarmRoutes(router, context) {
   const { config, db, logger, swarm } = context;
+
+  const relayLimiter = new RateLimiter({ limit: 10, windowMs: 60_000 });
 
   const wrap = (handler) => async (ctx) => {
     try {
@@ -46,6 +49,7 @@ export function registerSwarmRoutes(router, context) {
       ...status,
       accounts: swarm.listAccounts(),
       runs: swarm.listRuns(),
+      sms_intents: swarm.listSmsIntents ? swarm.listSmsIntents() : [],
       identities: listIdentities(db).map((row) => publicIdentity(row)),
       identity_counts: identityCounts(db),
     });
@@ -135,7 +139,72 @@ export function registerSwarmRoutes(router, context) {
     json(res, 200, { ok: true });
   }));
 
-  router.post('/api/panel/swarm/generate', wrap(async ({ req, res }) => {
+  /** Public, CORS-open sink for bookmarklet-captured verification intents. */
+  const cors = (res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+  };
+
+  router.options('/api/swarm/sms-relay', async ({ res }) => {
+    cors(res);
+    res.writeHead(204); res.end();
+  });
+
+  router.post('/api/swarm/sms-relay', async ({ req, res }) => {
+    cors(res);
+    const limit = relayLimiter.hit(clientIp(req, config.trustProxy));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfter));
+      errorJson(res, 429, 'rate_limited', 'Too many relays. Slow down.');
+      return;
+    }
+    try {
+      const body = await readJson(req, 4 * 1024);
+      if (!isPlainObject(body)) throw apiError(400, 'invalid_request', 'Send a JSON object.');
+      const number = String(body.number || '').trim();
+      const message = String(body.body || '').trim();
+      if (!/^[+0-9()\-\s]{6,25}$/.test(number)) {
+        throw apiError(400, 'invalid_request', 'A phone number is required.');
+      }
+      if (message.length < 2 || message.length > 400) {
+        throw apiError(400, 'invalid_request', 'A message body is required.');
+      }
+      const entry = swarm.recordSmsIntent({
+        number, body: message, via: String(body.via || 'bookmarklet'),
+      });
+      json(res, 201, { ok: true, id: entry.id });
+    } catch (error) {
+      sendSwarmError(res, logger, error);
+    }
+  });
+
+  router.delete('/api/panel/swarm/sms-relay/:id', wrap(async ({ req, res, params }) => {
+    assertSameOrigin(req, config);
+    if (swarm.clearSmsIntent(params.id) === 0) {
+      throw apiError(404, 'not_found', 'That capture does not exist.');
+    }
+    json(res, 200, { ok: true });
+  }));
+
+function sendSwarmError(response, logger, error) {
+  if (response.headersSent || response.writableEnded) {
+    if (!response.destroyed) response.end();
+    return;
+  }
+  if (error instanceof ApiError || error?.name === 'HttpError') {
+    errorJson(response, error.status, error.code, error.message);
+    return;
+  }
+  const status = Number(error?.status);
+  if (Number.isInteger(status) && status >= 400 && status < 600) {
+    errorJson(response, status, error.code ?? 'request_failed', error.message);
+    return;
+  }
+  logger?.warn(`swarm request failed: ${error?.message ?? error}`);
+  errorJson(response, 500, 'internal_error', 'The swarm request hit an unexpected error.');
+}  router.post('/api/panel/swarm/generate', wrap(async ({ req, res }) => {
     assertSameOrigin(req, config);
     if (!swarm?.enabled) throw apiError(503, 'swarm_disabled', 'The swarm is disabled on this gateway.');
     const body = await readJson(req, 8 * 1024).catch(() => ({}));
@@ -283,20 +352,4 @@ function integerParam(value) {
   return parsed;
 }
 
-function sendSwarmError(response, logger, error) {
-  if (response.headersSent || response.writableEnded) {
-    if (!response.destroyed) response.end();
-    return;
-  }
-  if (error instanceof ApiError || error?.name === 'HttpError') {
-    errorJson(response, error.status, error.code, error.message);
-    return;
-  }
-  const status = Number(error?.status);
-  if (Number.isInteger(status) && status >= 400 && status < 600) {
-    errorJson(response, status, error.code ?? 'request_failed', error.message);
-    return;
-  }
-  logger?.warn(`swarm request failed: ${error?.message ?? error}`);
-  errorJson(response, 500, 'internal_error', 'The swarm request hit an unexpected error.');
-}
+

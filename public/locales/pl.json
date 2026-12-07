@@ -332,5 +332,9 @@
   "toast.identityPaired": "{count} tożsamości przypisano do oczekujących kont.",
   "toast.identityNoneToPair": "Nic do sparowania: brak wolnych tożsamości albo brak oczekujących kont.",
   "toast.identityDeleted": "Tożsamość usunięta.",
-  "swarm.bookmarkletButton": "Zakładka QR"
+  "swarm.bookmarkletButton": "Zakładka QR",
+  "swarm.intentsTitle": "Przechwycone kody weryfikacyjne",
+  "swarm.intentsSub": "Podgląd przechwyceń z pomocnika zakładek. Wyślij wiadomość z dowolnego telefonu, potem zamknij.",
+  "swarm.finishDivision": "Podział prac: Dokończ konfigurację + pomocnik automatyzują wszystko po uzbrojenie przechwytywania; ostatnie kliknięcie Send SMS to Twoje prawdziwe kliknięcie (zasada Google).",
+  "swarm.finishBookmarkNote": "Przeciągnij też zakładkę QR (karta Rój → Zakładka QR) na pasek przeglądarki — na ekranie weryfikacji urządzenia przechwytuje kod automatycznie i odkłada tutaj."
 }

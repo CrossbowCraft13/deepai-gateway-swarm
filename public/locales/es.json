@@ -332,5 +332,9 @@
   "toast.identityPaired": "{count} identidad(es) asignadas a cuentas en espera.",
   "toast.identityNoneToPair": "Nada que emparejar: sin identidades libres o sin cuentas en espera.",
   "toast.identityDeleted": "Identidad eliminada.",
-  "swarm.bookmarkletButton": "Marcador QR"
+  "swarm.bookmarkletButton": "Marcador QR",
+  "swarm.intentsTitle": "Códigos de verificación capturados",
+  "swarm.intentsSub": "Capturas en vivo del auxiliar de marcadores. Envía el mensaje desde cualquier teléfono y descarta.",
+  "swarm.finishDivision": "Reparto: Terminar configuración + el auxiliar automatizan todo hasta armar la captura; el último clic enEnviar SMS es un toque real tuyo (regla de Google).",
+  "swarm.finishBookmarkNote": "Arrastra también el marcador QR (pestaña Enjambre → Marcador QR) a tu barra: en la pantalla de verificación de dispositivo captura el código automáticamente y lo registra aquí."
 }
