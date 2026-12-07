@@ -1,6 +1,6 @@
 {
   "name": "deepai-gateway",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "private": true,
   "type": "module",
   "description": "Lean OpenAI- and Anthropic-compatible gateway for DeepAI Code, with a self-hosted dashboard",
@@ -43,7 +43,9 @@
       "target": [
         {
           "target": "AppImage",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "public/icon.png",

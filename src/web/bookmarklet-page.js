@@ -37,10 +37,13 @@ const BOOKMARKLET = String.raw`(function(){
     head.appendChild(closer);
     wrap.appendChild(head);
     state.logEl = node('div', 'margin-top:8px;opacity:.9', 'Working\u2026');
+    state.logEl.setAttribute('data-log', '1');
     wrap.appendChild(state.logEl);
     state.intentEl = node('div', 'margin-top:10px');
+    state.intentEl.setAttribute('data-intent', '1');
     wrap.appendChild(state.intentEl);
     state.candsEl = node('div', 'margin-top:10px');
+    state.candsEl.setAttribute('data-cands', '1');
     wrap.appendChild(state.candsEl);
     document.body.appendChild(wrap);
     state.panel = wrap;
@@ -112,7 +115,16 @@ const BOOKMARKLET = String.raw`(function(){
       var rx = /https:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/gi;
       var m;
       while ((m = rx.exec(html)) !== null) add(m[0]);
+      
+      var rxS = /https:\/\/g\.co\/verify\/[A-Za-z0-9_-]+/g;
+      while ((m = rxS.exec(html)) !== null) add(m[0]);
+      
       var rxI = /intent:\/\/accounts\.google\.com\/[A-Za-z0-9\/_.~:?=&%-]*devicephoneverification[A-Za-z0-9\/_.~:?=&%-]*/gi;
+      var un = html.replace(/\\u003d/g, '=').replace(/\\u0026/g, '&')
+                   .replace(/\\u003c/g, '<').replace(/\\u003e/g, '>')
+                   .replace(/\\u0027/g, "'");
+      while ((m = rx.exec(un)) !== null) add(m[0]);
+      while ((m = rxI.exec(un)) !== null) add(m[0]);
       while ((m = rxI.exec(html)) !== null) add(m[0]);
     } catch (e) {}
     try {
@@ -182,6 +194,16 @@ const BOOKMARKLET = String.raw`(function(){
     start: function(){
       panel();
       var here = location.href;
+      
+      if (/g\.co\/verify\//i.test(here)) {
+        log('Short-URL landing — opening the underlying verification flow…');
+        var htmlM = harvestDoc(document, 'shorturl');
+        if (htmlM.length > 0) { openAndWatch(htmlM[0].u, 'shorturl'); return; }
+        log('No direct link on the landing (it validates in-page). Stay here — '
+          + 'the page continues by itself; press me again on the NEXT screen.');
+        watch(window);
+        return;
+      }
       if (here.toLowerCase().indexOf('devicephoneverification') > -1) {
         log('You are ON the verification page. Click \"Send SMS\" \u2014 the passphrase will appear in this panel.');
         watch(window);
@@ -279,9 +301,10 @@ export function renderBookmarkletPage({ gatewayOrigin }) {
   </ol>
 
   <div class="note">
-    In the desktop app the <b>Finish setup</b> wizard does all of this for you
-    automatically; the bookmarklet is the portable companion for moments you
-   drive a normal browser instead.
+    The <b>Finish setup</b> wizard in the dashboard drives most of this
+    automatically, but Google's final device check always needs a human
+    touch — this bookmarklet is the tool for exactly that moment. It also
+    handles pages where only the QR exists.
   </div>
 
   <div class="tiny">Runs entirely in your browser — no data leaves the page. The
